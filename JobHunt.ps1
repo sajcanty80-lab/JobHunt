@@ -1,4 +1,4 @@
-﻿# JobHunt fe5e81d0914d. Copyright (c) 2026 seriviaco. MIT License (see LICENSE).
+﻿# JobHunt fe5e81d0914d. Copyright (c) 2026 sajcanty80. MIT License (see LICENSE).
 param([string]$Resume, [switch]$ResetKeys)
 $ErrorActionPreference = 'Stop'
 $Version = 'fe5e81d0914d'
