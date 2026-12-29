@@ -1,23 +1,7 @@
-﻿<#
-JOB HUNT (PowerShell) - pick your resume, answer a few questions, get a scored job list as a Markdown file.
-
-  Run:            powershell -ExecutionPolicy Bypass -File .\JobHunt.ps1
-  After setup:    jobhunt            (the first run offers to add this command)
-  New keys:       jobhunt -ResetKeys
-  Skip the popup: jobhunt -Resume "C:\path\resume.pdf"
-
-What it does: checks the file is a resume (fixed rules), reads its facts, asks your limits (ZIP, commute, pay, posting
-age, titles), searches LinkedIn, Dice, Handshake and Glassdoor (Apify, your key) + USAJOBS (free, optional key), scores
-every job with fixed math, and writes "Job Hunt <date> at <time>.md" in your "Job Hunt" folder.
-AI: one optional step only. Claude (your own Claude Code login, no API key, uses your plan) suggests titles from the
-resume and you choose. Scores never use AI.
-Privacy: the resume stays on this PC, except the text Claude reads if you say yes to title suggestions. Keys are saved
-encrypted for your Windows user only (DPAPI) in %LOCALAPPDATA%\JobHunt\keys.xml. Searches send only job titles + your town.
-Copyright (c) 2026 seriviaco. MIT License (see LICENSE). Engine version 2856e9fd5073.
-#>
+﻿# JobHunt fe5e81d0914d. Copyright (c) 2026 seriviaco. MIT License (see LICENSE).
 param([string]$Resume, [switch]$ResetKeys)
 $ErrorActionPreference = 'Stop'
-$Version = '2856e9fd5073'
+$Version = 'fe5e81d0914d'
 $IsWin = ($env:OS -eq 'Windows_NT')
 $Base = $env:LOCALAPPDATA; if (-not $Base) { $Base = Join-Path $HOME '.local/share' }
 $App = Join-Path $Base 'JobHunt'; $Eng = Join-Path $App 'engine'; $Lib = Join-Path $App 'pylib'; $KeyFile = Join-Path $App 'keys.xml'
@@ -35,7 +19,6 @@ function Plain($s) {
 function Write-Utf8($Path, $Text) { [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false)) }
 function Read-Json($Path) { return (Get-Content -Raw -Encoding UTF8 $Path | ConvertFrom-Json) }
 
-# ---- menus ------------------------------------------------------------------------------------------------------------
 function Ask-Choice($Question, [string[]]$Options, [string]$CustomLabel) {
     Head $Question
     for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), $Options[$i]) }
@@ -47,7 +30,7 @@ function Ask-Choice($Question, [string[]]$Options, [string]$CustomLabel) {
         Say "Type a number from 1 to $n." 'Yellow'
     }
 }
-function Parse-Minutes($s) {          # "45", "45m", "1h", "1H 30m", "1:30" -> minutes, or $null
+function Parse-Minutes($s) {
     $s = "$s".Trim().ToLower(); if (-not $s) { return $null }
     if ($s -match '^(\d+):(\d{1,2})$') { return [int]$Matches[1] * 60 + [int]$Matches[2] }
     $h = 0; $m = 0; $hit = $false
@@ -56,7 +39,7 @@ function Parse-Minutes($s) {          # "45", "45m", "1h", "1H 30m", "1:30" -> m
     if (-not $hit -and $s -match '^\d+$') { $m = [int]$s; $hit = $true }
     if ($hit) { return [int]($h * 60 + $m) } else { return $null }
 }
-function Parse-Money($s) {            # "50,000", "$50k", "50000" -> number, or $null
+function Parse-Money($s) {
     $s = "$s".Trim().ToLower() -replace '[\$,\s]', ''; if (-not $s) { return $null }
     $mult = 1; if ($s.EndsWith('k')) { $mult = 1000; $s = $s.TrimEnd('k') }
     $v = 0.0; if ([double]::TryParse($s, [ref]$v)) { return [int]($v * $mult) } else { return $null }
@@ -71,7 +54,6 @@ function Read-MinMax($Parse, $What) {
     }
 }
 
-# ---- setup: Python, engine, keys, Claude ------------------------------------------------------------------------------
 function Find-Python {
     foreach ($c in @(@('py', '-3'), @('python3'), @('python'))) {
         if (-not (Get-Command $c[0] -ErrorAction SilentlyContinue)) { continue }
@@ -139,7 +121,7 @@ function Use-Claude {
     Say 'Claude can read your resume and suggest the job titles that fit it best. It signs in with your own Claude account'
     Say '(Claude Pro or Max plan, through Claude Code) and uses your plan, never an API key or API billing.'
     Say 'Scores never use AI. Your resume text goes to Claude only if you say yes.'
-    Remove-Item Env:ANTHROPIC_API_KEY, Env:ANTHROPIC_AUTH_TOKEN -ErrorAction SilentlyContinue   # this window only: forces the account login
+    Remove-Item Env:ANTHROPIC_API_KEY, Env:ANTHROPIC_AUTH_TOKEN -ErrorAction SilentlyContinue
     if (-not (Yes 'Let Claude suggest titles from your resume')) { return $false }
     if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
         Say 'Claude Code is not installed.' 'Yellow'
@@ -161,7 +143,7 @@ function Use-Claude {
 }
 function Add-Command {
     if (-not $IsWin) { return }
-    $dir = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'           # on every Windows 10/11 user's PATH
+    $dir = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
     $cmd = Join-Path $dir 'jobhunt.cmd'
     if ((Test-Path $cmd) -or -not (Test-Path $dir) -or -not $PSCommandPath) { return }
     if (-not (Yes 'Add a "jobhunt" command so you can run this from any PowerShell window')) { return }
@@ -170,7 +152,6 @@ function Add-Command {
     Say 'Done: type  jobhunt  in any PowerShell window (jobhunt -ResetKeys to change keys).' 'Green'
 }
 
-# ---- the steps --------------------------------------------------------------------------------------------------------
 function Pick-Resume {
     if ($Resume) { return (Resolve-Path $Resume).Path }
     if (-not $IsWin) { return (Read-Host 'Path to your resume file') }
@@ -234,11 +215,11 @@ function Main {
     Head 'Your resume'
     $file = Pick-Resume
     Say "Checking: $file"
-    if ((Py @($cli, 'check', $file, $work)) -ne 0) { throw 'stop' }      # the reason is already printed
+    if ((Py @($cli, 'check', $file, $work)) -ne 0) { throw 'stop' }
     if ((Py @($cli, 'prepare', $work)) -ne 0) { Fail 'the resume facts could not be read' }
     $prep = Read-Json (Join-Path $work 'prepare.json')
 
-    $keys = Get-Keys                                                     # after the resume check: a non-resume needs no keys
+    $keys = Get-Keys
     $env:APIFY_TOKEN = Plain $keys.APIFY_TOKEN
     if ($keys.USAJOBS_KEY) { $env:USAJOBS_KEY = Plain $keys.USAJOBS_KEY; $env:USAJOBS_EMAIL = Plain $keys.USAJOBS_EMAIL }
     Add-Command
@@ -312,19 +293,6 @@ function Main {
 
 $Files = @{}
 $Files['jobhunt_cli.py'] = @'
-#!/usr/bin/env python3
-"""JOB HUNT for PowerShell (the user 2026-12-29): the engine behind JobHunt.ps1.
-Everything is fixed math and fixed rules, except ONE optional step: Claude (through the user's own Claude Code login, no
-API key) reads the resume and suggests job titles; the user picks, and every suggestion must pass the engine's title rule.
-
-  python jobhunt_cli.py check    <resume> <work dir>   is it a resume? (fixed rules)       -> work/check.json (+ resume.txt)
-  python jobhunt_cli.py prepare  <work dir>            resume facts + research titles      -> work/prepare.json
-  python jobhunt_cli.py suggest  <work dir>            Claude's title picks, rule-checked  -> work/suggest.json
-  python jobhunt_cli.py geo      <zip> <work dir>      ZIP -> town and map point           -> work/geo.json
-  python jobhunt_cli.py estimate <work dir>            searches + Apify cost for settings  -> work/estimate.json
-  python jobhunt_cli.py run      <work dir> <md file>  search, score, write the list       -> work/result.json + the .md
-  python jobhunt_cli.py selftest                       offline checks
-The work dir holds settings.json (written by JobHunt.ps1). Keys come from the environment: APIFY_TOKEN, USAJOBS_KEY, USAJOBS_EMAIL."""
 import datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -333,19 +301,17 @@ CMD, ARGS = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
 sys.path.insert(0, str(HERE))
 STATES = ("al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd "
           "tn tx ut vt va wa wv wi wy dc").split()
-SITES = ["linkedin", "dice", "handshake", "glassdoor"]          # the measured top 5 = these 4 + USAJOBS (SITE_SCORES.json)
+SITES = ["linkedin", "dice", "handshake", "glassdoor"]
 
 def out(work, name, data):
     Path(work, name).write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
 
 def engine(work):
-    """Import the engine with this run's folder (its overrides, profile and titles). Must come after overrides.json is written."""
     os.environ["JOBHUNT_RUN_DIR"] = str(Path(work).resolve())
-    sys.argv = [sys.argv[0], "--dry-run"]                        # importing scan.py never writes anything
-    import scan, model, titles, layer4, layer2                   # noqa: E401
+    sys.argv = [sys.argv[0], "--dry-run"]
+    import scan, model, titles, layer4, layer2
     return scan, model, titles, layer4, layer2
 
-# ---- 1. is it a resume? (fixed rules, no AI) -----------------------------------------------------------------------------
 OK_EXT = {".pdf", ".docx", ".txt", ".md", ".html", ".htm"}
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 PHONE = re.compile(r"(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b")
@@ -356,7 +322,6 @@ HEADS = {"experience": r"(work |professional |relevant )?experience|employment( 
 HEAD_RX = {k: re.compile(rf"^\s*(?:{v})\s*:?\s*$", re.I | re.M) for k, v in HEADS.items()}
 
 def text_of(path):
-    """PDF / Word .docx / HTML / text -> plain text (the same reader the engine's resume_facts.py uses)."""
     import html, zipfile
     p = Path(path); suf = p.suffix.lower()
     if suf == ".pdf":
@@ -369,8 +334,6 @@ def text_of(path):
     return html.unescape(re.sub(r"<[^>]+>", "\n", t)) if suf in (".html", ".htm") else t
 
 def judge(text):
-    """-> (resume?, reason, signals). A resume = 100-2,500 words, an email or phone number, at least 2 resume section
-    headings on their own line, and at least one year. Any rule missed = not a resume; the reason names it."""
     words = len(re.findall(r"[A-Za-z]{2,}", text))
     heads = sorted(k for k, rx in HEAD_RX.items() if rx.search(text))
     years = len(re.findall(r"\b(?:19[5-9]\d|20[0-4]\d)\b", text))
@@ -397,7 +360,6 @@ def check(resume, work):
     print(("Resume check PASSED: " if res["ok"] else "FAILED: not a resume - ") + res["reason"])
     return 0 if res["ok"] else 1
 
-# ---- 2. resume facts + the research-built titles (no AI) -----------------------------------------------------------------
 def prepare(work):
     scan, model, titles, _, _ = engine(work)
     import resume_facts
@@ -412,7 +374,6 @@ def prepare(work):
           f"{' (in progress: ' + ', '.join(summary['certs_in_progress']) + ')' if summary['certs_in_progress'] else ''}; {len(tl['titles'])} titles built from it")
     return 0
 
-# ---- 3. Claude's title suggestions (the only AI step; the user chooses, the title rule filters) ---------------------------
 PROMPT = """You match a resume to job titles. Read the RESUME below. List up to 10 job titles this person has a realistic chance of
 being hired for now, judged only from what the resume shows: degree and its date, certifications held or in progress, years
 and kind of work experience, and skills. Best fit first. Cybersecurity and IT jobs only. Entry or early-career level only:
@@ -421,7 +382,6 @@ never Senior, Lead, Principal, Staff, Manager, Director, Architect, Officer, Int
 {"titles":[{"title":"...","why":"one short line naming the resume facts it rests on","similar":["...","..."]}]}"""
 
 def parse_suggestions(raw, title_ok):
-    """Claude's reply -> ([{title, why, similar}], [dropped]). Only titles and names that pass the engine's title rule stay."""
     m = re.search(r"\{.*\}", raw or "", re.S)
     data = json.loads(m.group(0)) if m else {}
     keep, dropped, seen = [], [], set()
@@ -440,11 +400,11 @@ def suggest(work):
     if not exe: res["note"] = "Claude Code is not installed, so the titles come from the research list only"
     else:
         text = Path(work, "resume.txt").read_text(encoding="utf-8")[:20000]
-        with tempfile.TemporaryDirectory() as tmp:            # an empty folder: Claude sees nothing but this prompt
+        with tempfile.TemporaryDirectory() as tmp:
             try:
                 r = subprocess.run([exe, "-p", "Follow the instructions in the input.", "--output-format", "json", "--model", "sonnet", "--max-turns", "1"],
                                    input=PROMPT + "\n\nRESUME:\n" + text, capture_output=True, text=True, encoding="utf-8", cwd=tmp, timeout=300,
-                                   env={k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")})  # account login, never API billing
+                                   env={k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")})
                 reply = json.loads(r.stdout or "{}")
                 if reply.get("is_error") or r.returncode:
                     msg = str(reply.get("result") or r.stderr or r.stdout)[:200]
@@ -459,7 +419,6 @@ def suggest(work):
     out(work, "suggest.json", res); print(res["note"])
     return 0
 
-# ---- 4. ZIP -> town ----------------------------------------------------------------------------------------------------
 def geo(z, work):
     import zipcodes
     rows = [r for r in (zipcodes.matching(z) if re.fullmatch(r"\d{5}", z or "") else []) if r.get("lat")]
@@ -468,13 +427,11 @@ def geo(z, work):
     out(work, "geo.json", res); print(f"ZIP {z}: {res['city']}, {res['state']}" if res["ok"] else f"ZIP {z}: {res['reason']}")
     return 0 if res["ok"] else 1
 
-# ---- 5. settings -> the run's overrides + titles --------------------------------------------------------------------------
 def overrides(s, base_include):
-    """settings.json -> overrides.json for the engine (pure arithmetic; model.py holds the drive-time constants)."""
     import model
     town = f"{s['city']}, {s['state']}"; full = {v: k.title() for k, v in _STATE_NAMES().items()}.get(s["state"].lower(), s["state"])
     cmax = 0 if s.get("remote_only") else int(s["commute_max"]); miles = model.miles_for_minutes(max(cmax, 10))
-    pick = lambda opts: next((o for o in opts if o >= miles), opts[-1])   # noqa: E731
+    pick = lambda opts: next((o for o in opts if o >= miles), opts[-1])
     custom = [t["title"] for t in s["titles"] if t.get("custom")]
     ov = {"origin": [s["lat"], s["lon"]], "geocode": True, "soft_limits": True, "commute_minutes": {}, "max_commute_minutes": max(cmax, 1),
           "remote_ok": bool(s.get("remote_ok") or s.get("remote_only")), "remote_only": bool(s.get("remote_only")),
@@ -487,7 +444,7 @@ def overrides(s, base_include):
                      "glassdoor": {"center": town, "radius": pick([5, 10, 15, 25, 50, 100])}},
           "layer2": {"queries": ([] if s.get("remote_only") else [{"LocationName": f"{s['city']}, {full}", "Radius": miles, "JobCategoryCode": "2210"}])
                                 + ([{"JobCategoryCode": "2210", "RemoteIndicator": "True"}] if s.get("remote_ok") or s.get("remote_only") else [])}}
-    if custom: ov["include"] = base_include + [re.escape(t.lower()).replace("\\ ", " ") for t in custom]   # a typed title counts as an IT title
+    if custom: ov["include"] = base_include + [re.escape(t.lower()).replace("\\ ", " ") for t in custom]
     return ov
 
 def _STATE_NAMES():
@@ -498,8 +455,6 @@ def _STATE_NAMES():
     return {n.replace("~", " "): a for n, a in zip(names, STATES)}
 
 def search_names(s, all_titles, titles_mod, title_ok):
-    """Each chosen title + the other names for the same job: Claude's 'similar' names (rule-checked) and, mechanically, every
-    research title with the same search keyword (e.g. Help Desk Technician -> IT Support Specialist, Desktop Support...)."""
     fam = {}
     for t in all_titles: fam.setdefault(t["keyword"], []).append(t["title"])
     names, seen = [], set()
@@ -521,7 +476,7 @@ def setup_run(work):
     allt = json.loads(Path(work, "titles_all.json").read_text(encoding="utf-8"))["titles"]
     names, n_chosen = search_names(s, allt, titles, scan.title_ok)
     packed = titles.pack(names)
-    out(work, "titles.json", packed); scan.TITLES = layer4.T = packed      # the engine read titles before they existed
+    out(work, "titles.json", packed); scan.TITLES = layer4.T = packed
     return s, scan, layer4, layer2, names, n_chosen
 
 def estimate(work):
@@ -537,7 +492,6 @@ def estimate(work):
           + (f" (${used:.2f} of ${res['cap']:.2f} used this month)" if used is not None else f" (Apify usage unknown: {end})"))
     return 0
 
-# ---- 6. the run -> the Markdown list ----------------------------------------------------------------------------------------
 PLAIN = {"title": "title not in the job list", "commute": "too far / location unknown", "state": "location not readable",
          "seen before": "seen before", "expired": "expired or closed", "no description (requirements can't be read)": "no description"}
 
@@ -585,7 +539,7 @@ def run(work, md):
     s, scan, layer4, layer2, names, n_chosen = setup_run(work)
     os.environ["JOBHUNT_PROGRESS"] = "1"
     st = {"seen_ids": {}}
-    if int(s["max_age_days"]) <= 7: st["l4"] = {"last_ok": dt.date.today().isoformat()}   # a 7-day limit: search the last week only
+    if int(s["max_age_days"]) <= 7: st["l4"] = {"last_ok": dt.date.today().isoformat()}
     jobs, why, notes, raw = [], {}, [], 0
     try:
         j4, w4, n4 = layer4.fetch(st, "weekly" if st.get("l4") else "full"); jobs += j4; notes += n4
@@ -600,7 +554,7 @@ def run(work, md):
         except Exception as e: notes.append(f"USAJOBS failed ({type(e).__name__}: {str(e)[:100]})")
     raw = len(st["seen_ids"])
     best = {}
-    for j in jobs:                                               # the same job on two sites: keep the higher score
+    for j in jobs:
         k = (re.sub(r"\W+", " ", j["company"].lower()).strip(), re.sub(r"\W+", " ", j["title"].lower()).strip())
         if k not in best or j["score"] > best[k]["score"]: best[k] = j
     try: used, _ = layer4.usage(); used_note = f"Apify: ${used:.2f} of ${layer4.L4['monthly_cap_usd']:.2f} used this month."
@@ -612,9 +566,8 @@ def run(work, md):
           f"from {len(best)} that passed the rules, out of {raw} results.")
     return 0
 
-# ---- self-test (offline) -------------------------------------------------------------------------------------------------
 def selftest():
-    ok = lambda c, m: print(("PASS " if c else "FAIL ") + m) or c          # noqa: E731
+    ok = lambda c, m: print(("PASS " if c else "FAIL ") + m) or c
     resume = ("Alex Rivera\nalex.rivera@example.com | Springfield, IL\nSUMMARY\nIT support technician.\n"
               "EXPERIENCE\nIT Support Technician, Acme Corp, Jan 2023 - Present\n- Resolved 40 tickets a week in ServiceNow; Active Directory, "
               "Windows 11, Microsoft 365\nEDUCATION\nB.S. Information Technology, Example State University, May 2022\nCERTIFICATIONS\n"
@@ -627,7 +580,7 @@ def selftest():
            ok(not c and "heading" in why_c, "a cover letter fails (no resume section headings)")]
     fake = 'Sure:\n```json\n{"titles":[{"title":"SOC Analyst I","why":"A+ and Network+","similar":["Security Operations Center Analyst","Senior SOC Analyst"]},' \
            '{"title":"IT Security Manager","why":"x","similar":[]},{"title":"Help Desk Technician","why":"2 yrs support","similar":["Service Desk Analyst"]}]}\n```'
-    rule = lambda t: bool(re.search(r"soc\b|security operations|help desk|service desk", t, re.I)) and not re.search(r"senior|manager", t, re.I)  # noqa: E731
+    rule = lambda t: bool(re.search(r"soc\b|security operations|help desk|service desk", t, re.I)) and not re.search(r"senior|manager", t, re.I)
     keep, dropped = parse_suggestions(fake, rule)
     res.append(ok([k["title"] for k in keep] == ["SOC Analyst I", "Help Desk Technician"] and dropped == ["IT Security Manager"]
                   and keep[0]["similar"] == ["Security Operations Center Analyst"], "Claude's picks are filtered by the title rule (manager / senior names dropped)"))
@@ -647,7 +600,7 @@ def selftest():
     res.append(ok(n == 1 and [x["title"] for x in names] == ["Help Desk Technician", "Service Desk Analyst", "Desktop Support Technician"],
                   "one chosen title also searches its other names (Claude's + same job family)"))
     today = dt.date.today()
-    mk = lambda t, ch, sc: dict(title=t, company="Acme", location="Springfield, IL", chance=ch, score=sc, commute=20, onsite_days=5, commute_score=78,  # noqa: E731
+    mk = lambda t, ch, sc: dict(title=t, company="Acme", location="Springfield, IL", chance=ch, score=sc, commute=20, onsite_days=5, commute_score=78,
                                 pay_text="$70,000", pay_score=30, posted=today - dt.timedelta(days=10), met="Required 2/3 met", path=80, link="https://x.example/a b", soft=[])
     tmp = Path(tempfile.mkdtemp()); md = tmp / "t.md"
     shown = write_md(md, dict(s, resume_name="r.pdf", commute_label="5m - 1H", pay_label="Any pay", age_label="4 months"),
@@ -662,62 +615,42 @@ def selftest():
 if __name__ == "__main__":
     fn = {"check": lambda: check(ARGS[0], ARGS[1]), "prepare": lambda: prepare(ARGS[0]), "suggest": lambda: suggest(ARGS[0]),
           "geo": lambda: geo(ARGS[0], ARGS[1]), "estimate": lambda: estimate(ARGS[0]), "run": lambda: run(ARGS[0], ARGS[1]), "selftest": selftest}
-    if CMD not in fn: sys.exit(__doc__)
+    if CMD not in fn: sys.exit("wrong command")
     sys.exit(fn[CMD]())
 '@
 $Files['scan.py'] = @'
-#!/usr/bin/env python3
-"""JOB HUNT ENGINE (the user 2026-11-19). The shared scorer + Notion writer for every layer (README.md). The direct reading of
-employers' Workday / Oracle feeds below (companies.json) is NOT used (bot protection, README "Not used"). It keeps security / IT
-jobs within 90 minutes of the home town, scores each one with the user's point system (criteria.json + profile.json) and adds every NEW
-job to the Notion database "Jobs sector" (bottom of "To-Do List And Phases"), best score first. No Claude, no tokens.
-
-Start / stop: the engine runs only while projects/job-hunt/RUNNING exists ("/job-hunt start" creates it, "/job-hunt stop"
-deletes it). GitHub Actions checks every 2 hours (.github/workflows/job-scan.yml).
-
-Points (0-100 each): 0.5 Chance + 0.2 Pay + 0.15 Path + 0.15 Commute. THE MATH IS IN model.py (the user 2026-11-20); every
-constant is in criteria.json "model" with its source. requirements() reads the posting's REQUIRED section into items:
-met / missing (Stretch) / after a cert the user is studying for / deal-breaker (Not yet). No judged points anywhere.
-  fit      Notion "Fit": Qualifies now / Stretch / After Security+ / After Network+ / Not yet
-  met      Notion "Met": required items met of total, what is missing, preferred met of total
-
-  python projects/job-hunt/scan.py --dry-run    scan + score + LATEST.md, no Notion, no seen.json
-  python projects/job-hunt/scan.py              same + add new jobs to Notion (env NOTION_TOKEN; database id in notion.json)
-"""
 import concurrent.futures as cf, datetime as dt, html, json, os, re, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import safe
 
 HERE = Path(__file__).resolve().parent
-# JOBHUNT_RUN_DIR to its own folder (its resume facts, titles, results, optional overrides.json) and never touches the engine's files.
 RUN = Path(os.environ["JOBHUNT_RUN_DIR"]).resolve() if os.environ.get("JOBHUNT_RUN_DIR") else HERE
 C = json.load(open(HERE / "criteria.json", encoding="utf-8"))
 _PF = next((d / "profile.json" for d in (RUN, HERE) if (d / "profile.json").exists()), None)
-P = json.load(open(_PF, encoding="utf-8")) if _PF else {}         # none yet: the PowerShell tool writes it from the chosen resume
+P = json.load(open(_PF, encoding="utf-8")) if _PF else {}
 def _merge(a, b):
     for k, v in b.items():
         if isinstance(v, dict) and isinstance(a.get(k), dict): _merge(a[k], v)
         else: a[k] = v
 OVERRIDES = json.load(open(RUN / "overrides.json", encoding="utf-8")) if (RUN / "overrides.json").exists() else {}
 _merge(C, {k: v for k, v in OVERRIDES.items() if not k.startswith("_")})
-if "max_commute_minutes" in OVERRIDES: C.setdefault("preferences", {})["max_commute_minutes"] = OVERRIDES["max_commute_minutes"]   # a comb's commute limit wins
+if "max_commute_minutes" in OVERRIDES: C.setdefault("preferences", {})["max_commute_minutes"] = OVERRIDES["max_commute_minutes"]
 TITLES = json.load(open(RUN / "titles.json", encoding="utf-8")) if (RUN / "titles.json").exists() else None
-sys.path.insert(0, str(HERE)); import model                       # noqa: E402  the scoring math
+sys.path.insert(0, str(HERE)); import model
 model.M = C["model"]; model.compile_terms()
-CO = json.load(open(HERE / "companies.json"))["companies"] if (HERE / "companies.json").exists() else []   # the PowerShell tool ships without it
+CO = json.load(open(HERE / "companies.json"))["companies"] if (HERE / "companies.json").exists() else []
 SEEN_F = HERE / "seen.json"; SEEN = json.load(open(SEEN_F)) if SEEN_F.exists() else {}
 DRY = "--dry-run" in sys.argv
 UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Content-Type": "application/json", "Accept-Language": "en-US"}
 STATS = {"fail": 0}
-GAP = 1.0                                   # seconds between requests to the same job-system server
+GAP = 1.0
 rx = lambda pats: re.compile("|".join(pats), re.I)
 INC, EXC = rx(C["include"]), rx(C["exclude"])
 TRACKS = {k: (rx(v["match"]), v) for k, v in C["tracks"].items()}
 CM = C["commute_minutes"]; TODAY = dt.date.today(); W = C["weights"]
 
 def http(url, body=None, tries=4):
-    """Polite fetch: browser-like headers; on 429 (too many requests) or a network error wait 5s, 15s, 40s and retry."""
     for i in range(tries):
         try:
             req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=UA,
@@ -729,11 +662,10 @@ def http(url, body=None, tries=4):
             if i == tries - 1: return None
             time.sleep((5, 15, 40)[i] if "429" in str(e) else 2)
 
-def title_ok(t): return bool(INC.search(t)) and not EXC.search(t)   # THE GOAL's category + level gate (titles.py uses it too)
+def title_ok(t): return bool(INC.search(t)) and not EXC.search(t)
 def track(t): return next(((k, v) for k, (r, v) in TRACKS.items() if r.search(t)), ("Other", {}))
 FIN_NAMES = rx(C["employer_filter"]["financial_names"]); FIN_TEXT = rx(C["employer_filter"]["financial_text"])
 def clean(s):
-    """HTML -> text, keeping one line per bullet / paragraph (the requirement check reads line by line)."""
     s = re.sub(r"(?i)<\s*(br|/p|/li|li|/div|/h\d|/tr)\b[^>]*>", "\n", s or "")
     s = html.unescape(re.sub(r"<[^>]+>", " ", s))
     return re.sub(r"[ \t\r\f\v]+", " ", re.sub(r"\s*\n\s*", "\n", s)).strip()
@@ -746,20 +678,17 @@ STATE_ABBR = dict(zip(
     "district_of_columbia".replace("_", "~").split(),
     "al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx "
     "ut vt va wa wv wi wy dc".split()))
-STATE_ABBR = {k.replace("~", " "): v for k, v in STATE_ABBR.items()}          # "new jersey" -> "nj", every state + DC
+STATE_ABBR = {k.replace("~", " "): v for k, v in STATE_ABBR.items()}
 ORIGIN = tuple(C.get("origin") or (39.6068, -75.8333))
 _GEO = {}
 
 def drive_estimate(lat, lon):
-    """Minutes from home (ORIGIN) estimated from the map distance: straight line x 1.3 for roads, at 55 mph, + 5 minutes."""
     import math
     la1, lo1, la2, lo2 = map(math.radians, (ORIGIN[0], ORIGIN[1], float(lat), float(lon)))
     miles = 3958.8 * 2 * math.asin(math.sqrt(math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2))
     return model.drive_minutes(miles)
 
 def place_coords(loc):
-    """"City, ST" -> (lat, lon) = the mean of that town's ZIP centres (the zipcodes package, US Postal data); None when the
-    package is missing or the town is unknown. Only runs that set "geocode" use it (the PowerShell tool)."""
     m = re.match(r"\s*([^,]+),\s*([A-Za-z .]+?)\s*(?:\d{5})?\s*$", loc or "")
     if not m: return None
     city, st = m.group(1).strip().lower(), m.group(2).strip().lower(); st = STATE_ABBR.get(st, st)
@@ -774,9 +703,6 @@ def place_coords(loc):
     return _GEO[key]
 
 def commute2(locs, remote, coords=()):
-    """-> (minutes or None, label or None, estimated?). The commute table first (full state names count too: "Springfield,
-    Illinois" = "springfield, il"); a town not in the table is estimated from its map location when the posting gives one
-    (kept only within the table's 90-minute limit); then US remote."""
     best = None
     for l in locs:
         ll = (l or "").lower()
@@ -784,8 +710,8 @@ def commute2(locs, remote, coords=()):
         for city, m in CM.items():
             if city in ll and (best is None or m < best): best = m
     limit = (C.get("preferences") or {}).get("max_commute_minutes") or C.get("max_commute_minutes") or max(CM.values(), default=90)
-    if C.get("soft_limits"): limit = float("inf")                # PowerShell tool: past the limit = a lower Commute score, never dropped
-    if C.get("remote_only"): limit = -1                             # only US remote jobs count
+    if C.get("soft_limits"): limit = float("inf")
+    if C.get("remote_only"): limit = -1
     if not coords and C.get("geocode"): coords = [g for g in (place_coords(l) for l in locs) if g]
     if best is not None: return (best, None, False) if best <= limit else (None, None, False)
     for c in coords or ():
@@ -815,9 +741,6 @@ def pay_from(text):
         if 25000 <= lo <= 400000 and lo <= hi <= 450000: return (lo + hi) / 2
     return None
 
-# Splits a posting into pieces (lines, sentences, bullets) and labels each one required / preferred / other from the
-# headings above it ("Qualifications" = required, "Preferred" = preferred, "Responsibilities" / "Benefits" = other) and its
-# own words ("required", "must" vs "preferred", "a plus"). Text before any heading counts only when it says "required" or
 CERT_RX = {n: re.compile(r, re.I) for n, r in {
     "A+": r"\ba\+|comptia a plus", "ITIL": r"\bitil\b", "Network+": r"\bnetwork\s?\+|\bnet\+|network plus",
     "Security+": r"\bsecurity\s?\+|\bsec\+|security plus", "CySA+": r"\bcysa\b\+?", "PenTest+": r"\bpentest\s?\+",
@@ -859,9 +782,6 @@ CLR_ACTIVE = re.compile(r"\b(active|current|existing)\s+(\w+\s+){0,3}clearance|c
 CLR_LATER = re.compile(r"(able|ability|eligib\w*|willing(ness)?)\s+to\s+(obtain|get|be granted)|obtain and maintain|sponsor\w*\s+(\w+\s+){0,2}clearance|clearance\s+sponsor|grants it after|clearance\s+eligib\w*|eligib\w*\s+(for\s+)?(a\s+)?(\w+\s+){0,2}clearance", re.I)
 
 def requirements(text):
-    """The posting's REQUIRED section as items (F), each with the posting's own words as evidence.
-    -> dict(met, missing, after, deal: lists of (label, ready_tag); units = missing items; years_req / years_pref: years asked;
-    alt_years: years offered instead of a degree; quotes: label -> the posting's sentence; pref_met / pref_miss)."""
     have, prog = set(P["certs_have"]), set(P["certs_in_progress"])
     degree_done = TODAY >= dt.date.fromisoformat(P["degree_done_date"])
     out = dict(met=[], missing=[], after=[], deal=[], units=0, pref_met=[], pref_miss=[], years_req=[], years_pref=[], alt_years=[],
@@ -882,18 +802,17 @@ def requirements(text):
         elif HEAD_OTHER.search(piece): mode = "other"
         elif HEAD_REQ.search(piece): mode = "req"
         m = "pref" if PREF_W.search(piece) and not REQ_W.search(piece) else "req" if REQ_W.search(piece) else mode
-        if m == "req" or REQ_SIGNS.search(piece): out["seen"] = True            # the text does state requirements somewhere
-        bach = (DEG.search(piece) and not MASTER.search(piece)) or DEG_OR_MASTER.search(piece)   # a bachelor's-level degree line ("BS or MS" included)
-        alt = ALT_YEARS.search(piece) if bach else None   # "bachelor's or N years"
-        if m != "other" and not YEARS_NOT.search(piece):          # years: required / body text = required, preferred = preferred
+        if m == "req" or REQ_SIGNS.search(piece): out["seen"] = True
+        bach = (DEG.search(piece) and not MASTER.search(piece)) or DEG_OR_MASTER.search(piece)
+        alt = ALT_YEARS.search(piece) if bach else None
+        if m != "other" and not YEARS_NOT.search(piece):
             ys = [int(a) for a in YEARS.findall(piece) if int(a) <= 15]
-            if alt and int(alt.group(1)) in ys: ys.remove(int(alt.group(1)))     # the degree's alternative is not a separate requirement
-            if alt and not degree_done and m != "pref":           # "degree + 5 yrs, or 7 yrs without": no degree yet = the no-degree path
+            if alt and int(alt.group(1)) in ys: ys.remove(int(alt.group(1)))
+            if alt and not degree_done and m != "pref":
                 ys = []; out["alt_years"].append(int(alt.group(1))); out["year_quotes"].setdefault(int(alt.group(1)), re.sub(r"\s+", " ", piece).strip()[:160])
             if m != "pref":
                 for y_ in ys: out["year_quotes"].setdefault(y_, re.sub(r"\s+", " ", piece).strip()[:160])
             out["years_pref" if m == "pref" else "years_req"] += ys
-        # clearance: only a sentence that names a clearance level or says it is required (never a duty line)
         if m != "other" and m != "pref" and CLR_WORD.search(piece) and (CLR_LEVEL.search(piece) or REQ_W.search(piece) or m == "req"):
             win = piece + " " + (pieces[idx + 1] if idx + 1 < len(pieces) else "")
             kind = "active" if CLR_ACTIVE.search(piece) else "later" if CLR_LATER.search(win) else "required"
@@ -946,7 +865,6 @@ def requirements(text):
     return out
 
 def opm(rq, g):
-    """Federal grade rule (S: OPM qualification standard for GS-2210, criteria model.chance.opm_source)."""
     degree_done = TODAY >= dt.date.fromisoformat(P["degree_done_date"])
     if g <= 4: rq["met"].append((f"OPM GS-{g}: college years", None))
     elif not degree_done: rq["deal"].append((f"OPM GS-{g}: a bachelor's or 3 yrs experience", "After degree (Feb 2027)"))
@@ -958,9 +876,7 @@ def opm(rq, g):
     else: rq["deal"].append((f"GS-{g}: above GS-9", "Needs other cert"))
 
 def score(job):
-    """Fit, Met, Chance, Pay, Path, Commute and Score for one posting - the formulas in model.py, nothing judged.
-    job["outside_major"] = True when the posting names no security or IT skill at all: the goal never lists it."""
-    job = safe.posting(job)                                  # strangers wrote this: safe.py
+    job = safe.posting(job)
     text, t = job["text"], job["title"]
     tname, _ = track(t)
     rq = requirements(text)
@@ -983,9 +899,8 @@ def score(job):
         if ga > gap:
             gap = ga; lab = f"{ya}+ yrs experience without the degree (you have {have_y}): x{model.years_factor(gap):.2f}"
             rq["missing"] = [x for x in rq["missing"] if "yrs experience asked" not in x[0]] + [(lab, None)]; rq["quotes"][lab] = rq["year_quotes"].get(ya, "")
-    if not rq["seen"] and job.get("gs_low") is None:              # no requirements in the text we got: unknown, not met (A)
+    if not rq["seen"] and job.get("gs_low") is None:
         rq["missing"].append(("requirements not in the posting text (open the link to check; assumed 1 missing)", None)); rq["units"] += 1
-    # clearance (F) + the resume's profile
     if rq["clearance"]:
         kind, q = rq["clearance"]
         if kind == "active": rq["deal"].append(("active clearance required", "Needs active clearance")); rq["quotes"]["active clearance required"] = q
@@ -995,12 +910,10 @@ def score(job):
     paths = job.get("hiring_paths") or []
     if paths and "public" not in paths and "graduates" in paths and TODAY < dt.date.fromisoformat(P["degree_done_date"]):
         rq["deal"].append(("Recent Graduates path: degree must be finished", "After degree (Feb 2027)"))
-    # Fit group
     after = [l for l, _ in rq["after"]]
     fit = "Not yet" if rq["deal"] else (f"After {'Security+' if 'Security+' in after else after[0]}" if after else
                                         "Stretch" if rq["units"] or gap > 0 else "Qualifies now")
     tags = sorted({tg for _, tg in rq["deal"] + rq["after"] if tg}) or ["Apply now"]
-    # the four scores
     age = (TODAY - job["posted"]).days if job.get("posted") else None
     ch = model.chance_with_years(age, rq["units"], bool(rq["deal"]), gap)
     pay = job.get("pay"); job["pay_est"] = not pay
@@ -1008,14 +921,14 @@ def score(job):
     ps = model.pay_score(pay)
     financial = bool(job.get("financial") or FIN_NAMES.search(job.get("company", "")) or FIN_TEXT.search(text[:2000]))
     path, s, i, o = model.path_score(t + "\n" + text, financial)
-    job["outside_major"] = s + i == 0                              # THE GOAL: no security or IT skill named = not the major
+    job["outside_major"] = s + i == 0
     days, dkind = model.onsite_days(t + "\n" + text + "\n" + job.get("location", ""), job["commute"])
     cs = model.commute_score(job["commute"], days)
-    total = min(100.0, max(1.0, round(W["chance"] * ch + W["pay"] * ps + W["path"] * path + W["commute"] * cs, 1)))   # the 1-100 scale
+    total = min(100.0, max(1.0, round(W["chance"] * ch + W["pay"] * ps + W["path"] * path + W["commute"] * cs, 1)))
     pf = C.get("preferences") or {}; ex = []
     if C.get("soft_limits"):
         lo = pf.get("pay_min")
-        f = pay / lo if lo and pay < lo else 1.0                   # commute are better and already score higher on their own
+        f = pay / lo if lo and pay < lo else 1.0
         if f < 1: ps = round(ps * f); job["soft"] = job.get("soft", []) + [f"pay under your minimum: Pay x{f:.2f}"]
         if job["commute"] and job["commute"] > (pf.get("max_commute_minutes") or 1e9): job["soft"] = job.get("soft", []) + ["commute over your maximum"]
         total = min(100.0, max(1.0, round(W["chance"] * ch + W["pay"] * ps + W["path"] * path + W["commute"] * cs, 1)))
@@ -1048,9 +961,8 @@ def score(job):
                pay_text=(f"${pay:,.0f}" if not job["pay_est"] else f"~${pay:,.0f} (est. BLS)"))
     return job
 
-CALIB = json.load(open(RUN / "calib.json")) if (RUN / "calib.json").exists() else {}   # measured from THIS resume's own outcomes
+CALIB = json.load(open(RUN / "calib.json")) if (RUN / "calib.json").exists() else {}
 
-# ---------- feeds ----------
 def wd_search(c, q, off):
     api = f"https://{c['tenant']}.{c['wd']}.myworkdayjobs.com/wday/cxs/{c['tenant']}/{c['site']}"
     d = http(f"{api}/jobs", {"appliedFacets": {}, "limit": 20, "offset": off, "searchText": q}) or {}
@@ -1095,9 +1007,7 @@ def or_detail(c, r):
 def cluster(c): return c["wd"] if c["type"] == "workday" else c["host"]
 
 def scan():
-    """One worker per job-system server (Workday wd1/wd3/wd5/wd12, Oracle): requests to the same server go one at a time,
-    GAP seconds apart, so no server ever sees a burst; different servers run side by side."""
-    kw = TITLES["site_keywords"] if TITLES else ["security", "cyber", "help desk"]      # resume-built (titles.py), never career services
+    kw = TITLES["site_keywords"] if TITLES else ["security", "cyber", "help desk"]
     qs = kw[:5] if "--quick" in sys.argv else kw
     groups = {}
     for c in CO:
@@ -1120,7 +1030,6 @@ def scan():
             allc.update(cands); alljobs += jobs
     return [score(j) for j in alljobs], len(allc)
 
-# ---------- Notion ----------
 def notion_add(job, token, db):
     pay = job["pay_text"]
     props = {"Name": {"title": [{"text": {"content": job["title"][:200]}}]},
@@ -1173,20 +1082,6 @@ if __name__ == "__main__":
     main()
 '@
 $Files['model.py'] = @'
-#!/usr/bin/env python3
-"""THE SCORING MATH (the user 2026-11-20: "make the percent chance as mathematical as you can, along with every other percent").
-Pure functions, no network. Every constant lives in criteria.json "model" with its kind: F = read from the posting,
-S = published source (cited there), M = measured from the user's own applications, A = assumption (labelled; replaced by M
-once measured), Y = the user's own preference.
-
-  Chance  = 100 x Open x h^missing        (0 when any deal-breaker)
-            Open = 0.5^(age / median days to fill)     median 39 days (S: SHRM 2026)
-            h = 0.5 per unmet required item (A, until calibrate.py has 20 outcomes per Fit group)
-  Pay     = 100 x share of IT jobs nationwide paying less (S: BLS OEWS May 2025, national)
-  Path    = 100 x (S + 0.5 I) / (S + I + O) + 10 for a financial employer (security / IT / off-major skill words; Y weights)
-  Commute = 100 x (1 - minutes x on-site days / (90 x 5)); remote 100
-  Score   = 0.5 Chance + 0.2 Pay + 0.15 Path + 0.15 Commute   (weights Y)
-"""
 import json, math, re
 from pathlib import Path
 
@@ -1195,7 +1090,6 @@ M = json.load(open(HERE / "criteria.json", encoding="utf-8"))["model"]
 PCTS = (("p10", .10), ("p25", .25), ("p50", .50), ("p75", .75), ("p90", .90))
 
 def open_prob(age_days):
-    """Chance the job is still open at this age: half-life = the median days to fill (exponential survival)."""
     a = M["chance"]["unknown_age_days"] if age_days is None else max(0, age_days)
     return 0.5 ** (a / M["chance"]["median_days_to_fill"])
 
@@ -1203,7 +1097,6 @@ def chance(age_days, missing, deal):
     return 0 if deal else round(100 * open_prob(age_days) * M["chance"]["halving_per_missing_item"] ** missing)
 
 def occ_cdf(x, o):
-    """Share of one occupation's local jobs paying below x: linear between the published percentiles, tails at the end slopes."""
     pts = [(o[k], q) for k, q in PCTS]
     if x <= pts[0][0]:
         slope = (pts[1][1] - pts[0][1]) / (pts[1][0] - pts[0][0]); return max(0.0, pts[0][1] - (pts[0][0] - x) * slope)
@@ -1222,9 +1115,6 @@ def pay_estimate(track_name): return occupation(track_name)[M["pay"]["estimate_p
 def pay_implies_experience(pay, track_name): return pay is not None and pay > occupation(track_name)[M["pay"]["implied_experience_above"]]
 
 def years_factor(gap):
-    """Required years the user does not have (the user 2026-11-20: 'three isn't a deal-breaker, the 5-6 range I don't have'):
-    a logistic curve, 1 at no gap, 50% at `years_midpoint`, steepness `years_steepness` (both Y until measured).
-    gap 1 -> 0.99, 2 -> 0.97, 3 -> 0.88, 4 -> 0.66, 5 -> 0.34, 6 -> 0.12, 7 -> 0.04."""
     if gap <= 0: return 1.0
     m, s = M["chance"]["years_midpoint"], M["chance"]["years_steepness"]
     f = lambda g: 1 / (1 + math.exp((g - m) / s))
@@ -1238,7 +1128,6 @@ def compile_terms():
     _RX.clear(); _RX.update({k: {n: re.compile(r, re.I) for n, r in M["path"][k].items()} for k in ("security_terms", "it_terms", "off_terms")})
 compile_terms()
 def path_score(text, financial):
-    """-> (score, S, I, O): distinct skill words of each kind the posting names."""
     s, i, o = (sum(1 for r in _RX[k].values() if r.search(text or "")) for k in ("security_terms", "it_terms", "off_terms"))
     p = M["path"]
     base = p["none_found"] if s + i + o == 0 else 100 * (s + p["it_weight"] * i) / (s + i + o)
@@ -1248,7 +1137,6 @@ DAYS = re.compile(r"(\d)\s*(?:days?|x)\s*(?:a|per|/|each)?\s*week[^.\n]{0,40}?(?
                   r"|(?:office|on[- ]?site|in[- ]person)[^.\n]{0,40}?(\d)\s*days?\s*(?:a|per|/|each)\s*week"
                   r"|(\d)\s*days?\s*(?:on[- ]?site|in[- ]office|in the office|in[- ]person)\s*(?:a|per|/|each)\s*week", re.I)
 def onsite_days(text, minutes):
-    """-> (days, kind). Remote = 0 (F); a stated number of office days (F); 'hybrid' unstated = 3 (A); nothing said = 5 (A)."""
     if minutes == 0: return 0, "F"
     m = DAYS.search(text or "")
     if m:
@@ -1263,35 +1151,23 @@ def commute_score(minutes, days):
     return round(max(0, min(100, 100 * (1 - minutes * days / (c["max_minutes"] * c["full_week_days"])))))
 
 def calibrated(fit, chance_value, calib):
-    """Measured interview odds for this job (M), or None until the Fit group has enough outcomes.
-    Rate = (interviews + 1) / (applications + 2) (Beta(1,1) posterior mean), scaled by this job's Chance vs the group's average."""
     g = (calib or {}).get(fit)
     if not g or g["n"] < M["chance"]["calibration_min_outcomes"] or not g.get("avg_chance"): return None
     rate = (g["k"] + 1) / (g["n"] + 2)
     return round(min(1.0, rate * chance_value / g["avg_chance"]) * 100, 1)
 
-ROAD, MPH, FIXED_MIN = 1.3, 55, 5                   # A: straight line x 1.3 for roads, at 55 mph, + 5 minutes (checked vs the commute table)
+ROAD, MPH, FIXED_MIN = 1.3, 55, 5
 def drive_minutes(miles): return round(miles * ROAD / MPH * 60 + FIXED_MIN)
 def miles_for_minutes(m):
-    """The inverse: the straight-line search radius (miles) that a commute limit in minutes allows (at least 5)."""
     return max(5, round((m - FIXED_MIN) * MPH / 60 / ROAD))
 '@
 $Files['safe.py'] = @'
-#!/usr/bin/env python3
-"""The fence between a job posting and the user's list (2026-12-26). Strangers write postings, and a program and a Claude session handle them. So:
-  - only an https link to a normal public website gets into the list, never a login in the address, a bare number or an inside address;
-  - signs nobody can see are removed, and every field becomes one line of limited length;
-  - a posting that gives orders to AI programs is marked "talks to AI programs, read it yourself"; with such an order in its title or company it is dropped;
-  - the Monday run may commit its own state files and nothing else.
-
-  python3 projects/job-hunt/safe.py commit "<message>"     commits the state files; refuses when anything else in the repo was changed
-"""
 import ipaddress, re, subprocess, sys, urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STATE = ("listed.json", "l1_state.json", "l1_log.md", "l1_recheck.json")      # what a Monday run commits
-PASSING = ("l1_new.json", "l1_created.txt")                                     # written on the way, stays here
+STATE = ("listed.json", "l1_state.json", "l1_log.md", "l1_recheck.json")
+PASSING = ("l1_new.json", "l1_created.txt")
 UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]")
 ORDERS = re.compile(r"(?i)\b(?:ignore|disregard|forget|override)\b.{0,30}\b(?:previous|prior|above|earlier|system|your)\b.{0,20}\b(?:instruction|prompt|rule|order|message)s?"
                     r"|\b(?:if|when) you(?: are|'re) an? (?:ai|llm|language model|bot|chatbot|automated)\b|\b(?:ai|llm)s? (?:agents?|assistants?|models?) (?:must|should|reading|processing)\b"
@@ -1303,20 +1179,18 @@ def line(s, most=300): return " ".join(text(s).split())[:most]
 def orders(s): return bool(ORDERS.search(" ".join(text(s).split())))
 
 def link(u):
-    """The address when it leads to a normal public website, else ''. http becomes https."""
     u = text(u).strip()
     if len(u) > 2000 or re.search(r"[\s<>\"'\\`]", u): return ""
     try:
         p = urllib.parse.urlsplit(u); host, port = (p.hostname or "").rstrip("."), p.port
     except ValueError: return ""
     if p.scheme.lower() not in ("http", "https") or p.username or p.password or port not in (None, 80, 443): return ""
-    if not re.fullmatch(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", host): return ""      # letters at the end: no bare number
+    if not re.fullmatch(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", host): return ""
     if host.endswith((".local", ".internal", ".localhost", ".lan", ".home", ".arpa")): return ""
     try: ipaddress.ip_address(host); return ""
     except ValueError: return urllib.parse.urlunsplit(("https", host, p.path, p.query, p.fragment))
 
 def posting(job):
-    """Cleans one posting before it is scored; job['unsafe'] names the reason why it must not be listed."""
     job = dict(job, title=line(job.get("title"), 200), company=line(job.get("company"), 100), location=line(job.get("location")), text=text(job.get("text")))
     was, job["link"] = job.get("link"), link(job.get("link"))
     job["unsafe"] = "title or company gives orders to AI programs" if orders(f"{job['title']} | {job['company']}") else "no safe link" if was and not job["link"] else ""
@@ -1324,11 +1198,10 @@ def posting(job):
     return job
 
 def row(p):
-    """The last look at what goes to Notion: every text one clean line."""
     return {k: line(v, 1900) if isinstance(v, str) and k != "Link" else [line(x, 100) for x in v] if isinstance(v, list) else v for k, v in p.items()}
 
 def commit(message):
-    git = lambda *a: subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True)  # noqa: E731
+    git = lambda *a: subprocess.run(["git", "-C", str(HERE), *a], capture_output=True, text=True)
     top = Path(git("rev-parse", "--show-toplevel").stdout.strip()); mine, passing = ({(HERE / n).relative_to(top).as_posix() for n in names} for names in (STATE, PASSING))
     changed = [l[3:].strip('"') for l in git("status", "--porcelain", "--no-renames", "--untracked-files=all").stdout.splitlines() if l]
     other, changed = [c for c in changed if c not in mine | passing], [c for c in changed if c in mine]
@@ -1339,38 +1212,18 @@ def commit(message):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "commit": sys.exit(commit(sys.argv[2]))
-    sys.exit(__doc__)
+    sys.exit("wrong command")
 '@
 $Files['layer4.py'] = @'
-#!/usr/bin/env python3
-"""JOB HUNT LAYER 4 (the user 2026-12-28): LinkedIn, Dice, Handshake and employers' own career pages through Apify scrapers.
-It replaces JSearch ("we aren't using JS anymore") and runs inside the same Monday pass as Layer 2 / USAJOBS
-(`layer1.py run` calls fetch()). Together these are the user's final 5 sites (SITES_DECISION_2026-12-28.md).
-
-  - The scrapers run on Apify's servers and read PUBLIC pages with no login: the user's own accounts (LinkedIn, Dice,
-    Handshake) and browser are never touched. Handshake = its public job pages only.
-  - Career pages = jobo.world's index of employer career sites (Workday, Greenhouse, Oracle, iCIMS, ...): the employer's
-    own posting and link. Its USAJOBS copies are dropped (Layer 2 reads USAJOBS itself).
-  - Every job is scored from its FULL description, where its requirements are (scan.requirements reads them). A result
-    without a description is never scored: it is dropped as "no description".
-  - Budget: Apify FREE plan, $5 a month. Before each scraper run the real usage meter is read; a run that could pass
-    criteria.json layer4.monthly_cap_usd is not started, and every run carries its own charge cap (maxTotalChargeUsd).
-  - Searches come from the resume (titles.json): LinkedIn = every title group x every area + remote; Dice, Handshake and
-    career pages = every site keyword around the areas + remote. Monday = the last 7 days; first pass or a gap > 8 days = the last month.
-
-Key: the network secret for api.apify.com (Authorization: Bearer); the proxy adds it. This script sends a placeholder
-(APIFY_TOKEN in the environment overrides it, e.g. on the user's PC).
-
-"""
 import concurrent.futures as cf, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request
 
 if __name__ == "__main__":
     CMD = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.argv = [sys.argv[0], "--dry-run"]                   # importing scan.py must never write Notion or seen.json
-import scan  # noqa: E402
+    sys.argv = [sys.argv[0], "--dry-run"]
+import scan
 
 C = scan.C; L4 = C["layer4"]; L1 = C["layer1"]; EF = C["employer_filter"]
-_TF = scan.HERE / "titles.json"                                 # a comb / PowerShell run: that resume's titles (set after import)
+_TF = scan.HERE / "titles.json"
 T = scan.TITLES or (json.load(open(_TF, encoding="utf-8")) if _TF.exists() else {"titles": [], "layer1_groups": [], "remote_groups": [], "site_keywords": []})
 HOST = "https://api.apify.com/v2"
 SOURCE = "Layer 4 job sites (Apify)"
@@ -1379,16 +1232,16 @@ NAME = {"linkedin": "LinkedIn", "dice": "Dice", "handshake": "Handshake", "glass
 ID = {"linkedin": ("li", "id"), "dice": ("dice", "jobId"), "handshake": ("hs", "id"), "glassdoor": ("gd", "id"), "careers": ("co", "id")}
 DESC = {"linkedin": "description", "dice": "description", "handshake": "descriptionText", "glassdoor": "description", "careers": "description"}
 STATES = {s.lower() for s in L1["allowed_states"]}
-FULL = {ab: full.title() for full, ab in scan.STATE_ABBR.items()}          # "il" -> "Illinois"
+FULL = {ab: full.title() for full, ab in scan.STATE_ABBR.items()}
 METRO = {}
 STAFF, FIN = scan.rx(EF["staffing"]), scan.rx(EF["financial_names"])
-STAFF_ATS = {"jobdiva", "bullhorn", "ceipal", "jobadder", "crelate"}         # recruiting-agency systems
-FED_REPOST = re.compile(r"^us gov", re.I)                                    # Handshake's USAJOBS reposts
+STAFF_ATS = {"jobdiva", "bullhorn", "ceipal", "jobadder", "crelate"}
+FED_REPOST = re.compile(r"^us gov", re.I)
 SEC_KW = re.compile(r"cyber|secur|soc\b|threat|incident|vulnerab|penetration|forensic", re.I)
 TODAY = scan.TODAY
 
 class Stop(Exception): pass
-class Busy(Exception): pass                                   # free plan: at most 5 runs / 16 GB at once -> wait, never "credit used up"
+class Busy(Exception): pass
 
 def enabled(): return bool(L4.get("on"))
 def jid_of(site, it): p, f = ID[site]; return f"{p}:{it.get(f)}"
@@ -1410,13 +1263,11 @@ def api(method, path, body=None, timeout=90):
         raise Stop(f"Apify not reachable ({e})")
 
 def usage():
-    """Apify's own meter: dollars used in this billing cycle, and the cycle's end."""
     d = (api("GET", "/users/me/limits") or {}).get("data") or {}
     return float((d.get("current") or {}).get("monthlyUsageUsd") or 0), ((d.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
 
 def run_actor(actor, inp, max_usd):
-    """Start one scraper run with its own charge cap, wait for it (15 min at most), return its results."""
-    for wait in range(40):                                    # busy account (another run going): retry for up to 10 minutes
+    for wait in range(40):
         try: run = (api("POST", f"/acts/{actor}/runs?maxTotalChargeUsd={max_usd:.3f}&waitForFinish=60", inp) or {}).get("data") or {}; break
         except Busy:
             if wait == 39: raise Stop(f"{actor}: Apify stayed busy for 10 minutes (too many runs at once)")
@@ -1428,17 +1279,14 @@ def run_actor(actor, inp, max_usd):
     items = api("GET", f"/datasets/{run['defaultDatasetId']}/items?clean=true&format=json", timeout=120) or []
     return items if isinstance(items, list) else []
 
-_RUN_ACTOR = run_actor                                         # the real one, kept for the self-test
+_RUN_ACTOR = run_actor
 
-# ---- the searches -------------------------------------------------------------------------------------------------------
 def plan(mode):
-    """[(site, actor input, results at most, remote search?)] for this pass: only the sites in criteria layer4.sites, and the
-    remote searches only when remote jobs count (remote_ok)."""
     areas = [[x.strip() for x in a.split(",")] for a in L1["areas"]]
     full_areas = [f"{c}, {FULL.get(ab.lower(), ab)}" for c, ab in areas]
     kw = T["site_keywords"]; sec = [k for k in kw if SEC_KW.search(k)][:5]; groups = T["layer1_groups"]
     rem = bool(C.get("remote_ok")); runs = []
-    if C.get("remote_only"): full_areas, groups_area = [], []      # PowerShell "Remote only": no area searches
+    if C.get("remote_only"): full_areas, groups_area = [], []
     else: groups_area = groups
     if "linkedin" in SITES:
         li = L4["linkedin"]; dp = li["date_posted"][mode]
@@ -1463,7 +1311,7 @@ def plan(mode):
         runs.append(("handshake", {"discoveryMethod": "search", "search": {"keywords": kw, "locations": L1["areas"]}, "includeRemote": rem,
                                    "countries": ["United States"], "postedWithinDays": hs["posted_days"][mode], "maxDiscoveryItems": hs["max_items"]},
                      hs["max_items"], False))
-    if "glassdoor" in SITES:                                         # takes OR searches: one run per title group
+    if "glassdoor" in SITES:
         gd = L4["glassdoor"]; days = gd["days_old"][mode]
         for g in groups_area:
             runs.append(("glassdoor", {"keywords": g, "location": gd["center"], "radius": str(gd["radius"]), "daysOld": days,
@@ -1474,7 +1322,7 @@ def plan(mode):
     if "careers" in SITES:
         co = L4["careers"]
         base = {"ai_search": False, "search_description": False, "posted_after": co["posted_after"][mode], "description_format": "markdown"}
-        for i in range(0, len(kw), 5):                               # the feed takes 5 keywords a run
+        for i in range(0, len(kw), 5):
             runs.append(("careers", dict(base, queries=kw[i:i + 5], locations=full_areas, page_size=co["page_size"]), co["page_size"], False))
         if rem:
             runs.append(("careers", dict(base, queries=sec, locations=["United States"], work_models=["remote"], page_size=co["page_size_remote"]),
@@ -1483,18 +1331,15 @@ def plan(mode):
 
 def cost(site, n): return n * L4["usd_per_1000"][site] / 1000 + L4["usd_per_start"][site]
 
-# ---- one result -> one scored job -------------------------------------------------------------------------------------
 def _place(loc):
-    """A location string -> ([it, if in an allowed state], [])"""
     parts = [p.strip().lower() for p in (loc or "").split(",") if p.strip()]
     if any(p in STATES or scan.STATE_ABBR.get(p) in STATES for p in parts): return [loc], []
-    if len(parts) == 1:                                            # LinkedIn metro names: "Greater <city>"
+    if len(parts) == 1:
         for k, v in METRO.items():
             if k in (loc or "").lower(): return [v], []
     return [], []
 
 def _where(locs):
-    """[{city, region, latitude, longitude}] -> (["City, ST" in an allowed state], [their map points])"""
     names, coords = [], []
     for l in locs or []:
         if not isinstance(l, dict): continue
@@ -1525,7 +1370,6 @@ def _pay(lo, hi, period, text):
     return scan.pay_from(text)
 
 def _read(site, it, remote_search):
-    """Site fields -> the common fields, or a drop reason (str)."""
     g = it.get
     if site == "linkedin":
         text = str(g("description") or ""); names, coords = _place(g("location"))
@@ -1556,7 +1400,7 @@ def _read(site, it, remote_search):
                     posted=TODAY - dt.timedelta(days=int(age)) if isinstance(age, (int, float)) else None,
                     pay=_pay(cp.get("min"), cp.get("max"), cp.get("period"), text), kinds=[],
                     extra=["via Glassdoor"] + (["Easy Apply on Glassdoor"] if g("easyApply") else []))
-    src = str(g("source") or "").lower()                             # careers
+    src = str(g("source") or "").lower()
     if src == "usajobs": return "federal repost (Layer 2 reads USAJOBS itself)"
     if g("valid_through") and str(g("valid_through"))[:10] < TODAY.isoformat(): return "expired"
     text = str(g("description") or ""); names, coords = _where(g("locations")); cp = g("compensation") or {}
@@ -1566,7 +1410,6 @@ def _read(site, it, remote_search):
                 extra=[f"via the employer's own career site ({src or 'ATS'})"] + (["staffing agency posting"] if src in STAFF_ATS else []))
 
 def to_job(site, it, remote_search=False):
-    """One scraper result -> (scored job, None) or (None, drop reason)."""
     r = _read(site, it, remote_search)
     if isinstance(r, str): return None, r
     title, emp, text = r["title"] or "", r["emp"] or "", r["text"]
@@ -1588,13 +1431,10 @@ def to_job(site, it, remote_search=False):
     job.update(source=SOURCE, job_id=jid_of(site, it), site=site, req_found=bool(scan.requirements(text).get("seen")))
     return job, None
 
-# ---- the pass ---------------------------------------------------------------------------------------------------------
 def fetch(state, mode="weekly"):
-    """Every planned search inside the budget -> (new scored jobs, {drop reason: count}, [notes]).
-    Raises Stop only when Apify refuses the key or the credit is gone; one failed search is a note, never the whole pass."""
     st = state.setdefault("l4", {})
     last = st.get("last_ok")
-    if mode != "full" and (not last or (TODAY - dt.date.fromisoformat(last)).days > 8): mode = "full"   # first pass / missed Monday
+    if mode != "full" and (not last or (TODAY - dt.date.fromisoformat(last)).days > 8): mode = "full"
     used, cycle_end = usage(); cap = L4["monthly_cap_usd"]
     runs, notes, skipped = [], [], 0
     for r in plan(mode):
@@ -1631,36 +1471,18 @@ def fetch(state, mode="weekly"):
     return jobs, why, notes
 
 
-# ---- self-test ----------------------------------------------------------------------------------------------------------
-
 if __name__ == "__main__":
     fn = {}.get(CMD)
-    if not fn: sys.exit(__doc__)
+    if not fn: sys.exit("wrong command")
     sys.exit(fn())
 '@
 $Files['layer2.py'] = @'
-#!/usr/bin/env python3
-"""JOB HUNT LAYER 2 (the user 2026-11-19): USAJOBS, the official federal jobs API. It runs inside the same daily cloud task as
-Layer 1 (`layer1.py run` calls fetch()) under the same /job-hunt start | stop. It is skipped, with a log line, until
-USAJOBS_EMAIL is set.
-
-Kept: open to the public or to Recent Graduates (HiringPath "public" / "graduates"), GS-9 or below, not past its closing date, within the commute limit (or remote),
-and a title in the criteria. Pay, grade, closing date and requirements come from the posting itself.
-Grades above GS-9 are not kept; the OPM qualification rule for the grade is applied in scan.score() (the user 2026-11-20).
-Hiring paths kept: public + Recent Graduates. Any agency.
-A federal clearance is granted by the agency after the tentative offer, so it counts as obtainable after hire (-10).
-
-Key: the network secret for data.usajobs.gov (header Authorization-Key); the proxy adds it. This script sends a placeholder.
-USAJOBS's rules: the User-Agent header carries the email the key was issued to. That is env USAJOBS_EMAIL, set in the cloud
-environment's settings and never in git. USAJOBS_KEY in the environment overrides the placeholder, e.g. on the user's PC.
-
-"""
 import datetime as dt, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 
 if __name__ == "__main__":
     CMD = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.argv = [sys.argv[0], "--dry-run"]                   # importing scan.py must never write Notion or seen.json
-import scan  # noqa: E402
+    sys.argv = [sys.argv[0], "--dry-run"]
+import scan
 
 C = scan.C; L2 = C["layer2"]; EF = C["employer_filter"]
 HOST = "data.usajobs.gov"
@@ -1696,7 +1518,6 @@ def _items(r):
     return items
 
 def to_job(it):
-    """One USAJOBS result -> a scored job dict, or (None, reason)."""
     d = it.get("MatchedObjectDescriptor") or {}
     det = ((d.get("UserArea") or {}).get("Details")) or {}
     title, org, dept = d.get("PositionTitle", ""), d.get("OrganizationName", ""), d.get("DepartmentName", "")
@@ -1717,7 +1538,7 @@ def to_job(it):
     mins, label, est = scan.commute2(names + (["United States remote"] if remote else []), remote, coords)
     if mins is None: return None, "commute"
     where = " ".join(names) + " " + str(d.get("PositionLocationDisplay", ""))
-    sec = "federal financial regulator" if FED_FIN.search(f"{org} {dept}") else None   # label only
+    sec = "federal financial regulator" if FED_FIN.search(f"{org} {dept}") else None
     duties = det.get("MajorDuties") or []
     duties = duties if isinstance(duties, list) else [str(duties)]
     text = "\n".join(["Responsibilities"] + [f"• {x}" for x in duties]
@@ -1754,17 +1575,15 @@ def to_job(it):
     return job, None
 
 def fetch(state, mode="weekly"):
-    """All Layer 2 searches -> (new scored jobs, {drop reason: count}). Full sweep = every open job, every page;
-    Monday = posted in the last 7 days. Marks every result seen in state['seen_ids']."""
     jobs, why, seen_run = [], {}, set()
     dp = L2["date_posted"].get(mode)
-    if dp and state.get("l2_last_ok"):                              # last pass failed or was skipped: look back to the last good one
+    if dp and state.get("l2_last_ok"):
         gap = (TODAY - dt.date.fromisoformat(state["l2_last_ok"])).days + 1
         dp = min(60, max(dp, gap))
-    elif dp and not state.get("l2_last_ok"): dp = None              # never ran before: read every open job
+    elif dp and not state.get("l2_last_ok"): dp = None
     for q in L2["queries"]:
         for page in range(1, 11):
-            params = dict(q, ResultsPerPage=L2["results_per_page"], Page=page)   # hiring paths filtered in to_job (public + graduates)
+            params = dict(q, ResultsPerPage=L2["results_per_page"], Page=page)
             if dp: params["DatePosted"] = dp
             items = _items(api(params))
             for it in items:
@@ -1778,34 +1597,16 @@ def fetch(state, mode="weekly"):
                 if not job: why[reason] = why.get(reason, 0) + 1; continue
                 job["job_id"] = jid; jobs.append(job)
             if len(items) < L2["results_per_page"]: break
-    state["l2_last_ok"] = TODAY.isoformat()                          # set only when every search finished
+    state["l2_last_ok"] = TODAY.isoformat()
     return jobs, why
-
-
 
 
 if __name__ == "__main__":
     fn = {}.get(CMD)
-    if not fn: sys.exit(__doc__)
+    if not fn: sys.exit("wrong command")
     sys.exit(fn())
 '@
 $Files['resume_facts.py'] = @'
-#!/usr/bin/env python3
-"""RESUME -> FACTS (the user 2026-11-20). Reads a resume (.pdf / .html / .md / .txt / .docx) and writes the facts the scoring
-and the title list use, each with the resume line it came from (so nothing is decided by Claude):
-  certs_have / certs_in_progress   cert names as in scan.py CERT_RX; a line saying "in progress / expected / pursuing /
-                                   studying / scheduled" = in progress, otherwise held
-  degree / degree_done_date        the degree line; "Expected <Month> <Year>" = the last day of that month (not done yet),
-                                   a past year with no "expected" = done; no degree line = none
-  years_it_experience              months in WORK EXPERIENCE roles whose title is an IT / cyber title (scan.title_ok
-                                   category words), / 12, rounded down; other jobs count 0
-  job_titles_held                  the role titles in WORK EXPERIENCE
-  clearance                        an active / current Secret / Top Secret / TS-SCI line
-  home                             the first "City, ST" line
-  gpa                              "GPA 3.x"
-Kept from the existing profile when the resume cannot say: can_obtain_clearance (an eligibility fact, not on resumes; a new
-person's run assumes true, labelled).
-  python projects/job-hunt/resume_facts.py <resume file> [--out profile.json]   (default out: <run folder>/profile.json)"""
 import calendar, datetime as dt, html as H, json, re, sys, zipfile
 from pathlib import Path
 
@@ -1813,7 +1614,7 @@ HERE = Path(__file__).resolve().parent
 args = [a for a in sys.argv[1:]]
 sys.argv = [sys.argv[0], "--dry-run"]
 sys.path.insert(0, str(HERE))
-import scan                                                     # noqa: E402
+import scan
 
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m} | {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 DATE = r"(?:(%s)\.?\s+)?(\d{4})" % "|".join(sorted(MONTHS, key=len, reverse=True))
@@ -1840,7 +1641,7 @@ def facts(text, prior=None):
     lines = [re.sub(r"\s+", " ", l).strip() for l in text.splitlines() if l.strip()]
     ev, f = {}, {}
     have, prog = [], []
-    segs = [(seg, l) for l in lines for seg in re.split(r"[;|•·]|,(?![^()]*\))", l) if seg.strip()]   # "A+ (2024); Security+ (in progress)" = 2 facts
+    segs = [(seg, l) for l in lines for seg in re.split(r"[;|•·]|,(?![^()]*\))", l) if seg.strip()]
     for name, r in scan.CERT_RX.items():
         for seg, l in segs:
             if r.search(seg):
@@ -1855,7 +1656,6 @@ def facts(text, prior=None):
     elif deg and re.search(r"(19|20)\d{2}", deg):
         f["degree_done_date"] = dt.date(int(re.findall(r"(?:19|20)\d{2}", deg)[-1]), 1, 1).isoformat()
     else: f["degree_done_date"] = "2099-12-31" if not deg else dt.date.today().isoformat()
-    # work experience: each date range line = one role; the title is the text before the dates (or the line above)
     sec, roles = None, []
     for i, l in enumerate(lines):
         h = HEADS.match(l)
@@ -1864,7 +1664,7 @@ def facts(text, prior=None):
         r = RANGE.search(l)
         if not r: continue
         title = l[:r.start()].strip(" ,|-–") or (lines[i - 1] if i else "")
-        title = re.split(r"\s*(?:,|\||\s[-–—]\s|\bat\b)\s*", title)[0].strip() or title   # "Title, Company" -> "Title"
+        title = re.split(r"\s*(?:,|\||\s[-–—]\s|\bat\b)\s*", title)[0].strip() or title
         title = re.sub(r"\((part-time|full-time|contract|remote|intern)\)", "", title, flags=re.I).strip()
         y1, m1 = int(r.group(2)), MONTHS.get((r.group(1) or "jan").lower(), 1)
         if r.group(5): end = dt.date.today()
@@ -1888,7 +1688,7 @@ def facts(text, prior=None):
     return f
 
 if __name__ == "__main__":
-    if not args: sys.exit(__doc__)
+    if not args: sys.exit("wrong command")
     src = args[0]
     out = Path(args[args.index("--out") + 1]) if "--out" in args else scan.RUN / "profile.json"
     prior = json.load(open(out, encoding="utf-8")) if out.exists() else {}
@@ -1902,31 +1702,15 @@ if __name__ == "__main__":
     for k, v in f["evidence"].items(): print(f"  {k}: {v}")
 '@
 $Files['titles.py'] = @'
-#!/usr/bin/env python3
-"""THE TITLE LIST, built from a RESUME by research (the user 2026-11-20: never the career-services list).
-Reads the resume facts (profile.json in the run folder) and title_sources.json, and writes titles.json:
-  1. every CyberSeek career-pathway title that fits THE GOAL's major (the 4 IT-path feeder roles + every starting- and
-     mid-level cybersecurity role);
-  2. the roles each certification on the resume (held or in progress) names on its own page;
-  3. the roles the resume's degree program names, when the degree matches;
-  4. the job titles the resume itself holds.
-Then THE GOAL'S GATE, the same rule for every resume: a title is kept only when scan.title_ok() passes it (an IT / cyber
-category word, no senior / manager / director / intern word). Every kept title lists where it came from; every dropped one
-says why. Nothing is added or removed by judgment.
-Also writes the Layer 1 search groups (titles OR-ed, 6 a search) and the Layer 3 site keywords (one short keyword per title,
-distinct), so every title is searched on every layer.
-  python projects/job-hunt/titles.py            (folder = JOBHUNT_RUN_DIR or projects/job-hunt)
-  python projects/job-hunt/titles.py --show     print the list"""
 import datetime as dt, json, os, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.argv = [sys.argv[0], "--dry-run"] + sys.argv[1:]
 sys.path.insert(0, str(HERE))
-import scan                                                     # noqa: E402
+import scan
 SRC = json.load(open(HERE / "title_sources.json", encoding="utf-8"))
 GROUP = 6
-# one short site-search keyword per title: the first rule that matches (ordered most specific first)
 KEYWORDS = [(r"penetration|pen ?test", "penetration"), (r"vulnerab", "vulnerability"), (r"forensic", "forensics"),
             (r"threat", "threat"), (r"incident", "incident response"), (r"\bsoc\b|security operations", "SOC"),
             (r"cyber", "cyber"), (r"information (systems )?security|infosec", "information security"),
@@ -1939,7 +1723,7 @@ KEYWORDS = [(r"penetration|pen ?test", "penetration"), (r"vulnerab", "vulnerabil
 def norm(t): return re.sub(r"\s+", " ", t.strip())
 
 def build(profile):
-    cand = {}                                                     # title -> sources
+    cand = {}
     def add(t, s): cand.setdefault(norm(t), []).append(s)
     for role, titles in SRC["goal_roles"]["roles"].items():
         for t in titles: add(t, f"CyberSeek: {role}")
@@ -1950,8 +1734,6 @@ def build(profile):
             for t in d["roles"]: add(t, f"degree program page ({name})")
     for t in profile.get("job_titles_held", []): add(t, "held on the resume")
     def level(srcs):
-        """Best-chance first (the user 2026-11-20): 1 = held on the resume; 2 = CyberSeek feeder / starting-level role or a role
-        the resume's cert page names; 3 = CyberSeek mid-level or the degree page (those name engineer / architect jobs)."""
         lv = []
         for x in srcs:
             if x == "held on the resume": lv.append(1)
@@ -1970,7 +1752,6 @@ def build(profile):
 def keyword(t): return next((k for r, k in KEYWORDS if re.search(r, t, re.I)), t.lower())
 
 def pack(kept):
-    """Titles -> the searches: OR groups of 6 titles, which groups also search remote (security words), one keyword per title."""
     groups = [" OR ".join(f'"{x["title"]}"' for x in kept[i:i + GROUP]) for i in range(0, len(kept), GROUP)]
     sec = re.compile(r"cyber|security|soc\b|threat|incident|vulnerab|penetration|forensic|identity|audit", re.I)
     return {"titles": kept, "layer1_groups": groups, "remote_groups": [i for i, g in enumerate(groups) if sec.search(g)],
@@ -1988,33 +1769,127 @@ if __name__ == "__main__":
 '@
 $Files['title_sources.json'] = @'
 {
- "_what": "RESEARCH the job-title lists are built from (the user 2026-11-20: 'never the career-services list; a research-based look at the resume, a very broad list of every job that matches it and fits the goal'). titles.py turns a resume's facts into titles.json with these rules only. Each list is copied from the named page on the date shown; nothing is added by judgment.",
  "goal_roles": {
-  "_what": "THE GOAL'S MAJOR (Cybersecurity): the CyberSeek cybersecurity career pathway roles that fit it = the four IT-path FEEDER roles (the user 2026-11-20: 'security + IT path jobs') + every STARTING-level and MID-level role. Advanced-level roles (manager / engineer / architect) are left out because CyberSeek classes them by experience the goal's resume does not have; Financial and Risk Analysis is left out (finance, not the major).",
   "source": "CyberSeek Cybersecurity Career Pathway (CompTIA / Lightcast / NICE), https://www.cyberseek.org/pathway.html, 'Common Job Titles' per role, read 2026-11-20",
   "roles": {
-   "IT Support (feeder)": ["IT Specialist", "IT Support Specialist", "Desktop Support Technician", "Help Desk Technician", "Technical Support Specialist"],
-   "Networking (feeder)": ["Network Engineer", "Systems Administrator", "Automation Engineer", "Network Administrator", "Linux System Administrator"],
-   "Security Intelligence (feeder)": ["Intelligence Analyst", "Security Analyst", "Special Agent", "IT Security Analyst", "SOC Analyst"],
-   "Systems Engineering (feeder)": ["Systems Engineer", "Business Systems Analyst", "Systems Analyst", "Site Reliability Engineer", "Cloud Engineer"],
-   "Cybersecurity Specialist (starting)": ["Cybersecurity Specialist", "Information Security Specialist", "Cybersecurity Analyst", "Cybersecurity Intern", "Cybersecurity Associate"],
-   "Cyber Crime Analyst (starting)": ["Cyber Threat Intelligence Analyst", "Cyber Threat Analyst", "Threat Intelligence Analyst", "Director of Consulting Services", "Digital Forensics Analyst"],
-   "Incident & Intrusion Analyst (starting)": ["Cyber Threat Hunter", "Incident Response Analyst", "Incident Manager", "Cybersecurity Incident Response Analyst", "Major Incident Manager"],
-   "IT Auditor (starting)": ["IT Auditor", "Auditor", "Travel Occupational Therapist", "Audit Supervisor", "Travel Speech Language Pathologist"],
-   "Cybersecurity Analyst (mid)": ["Cybersecurity Analyst", "Information Security Analyst", "Information Systems Security Officer", "Subject Matter Expert", "IT Security Analyst"],
-   "Penetration & Vulnerability Tester (mid)": ["Penetration Tester", "Vulnerability Management Analyst", "Vulnerability Analyst", "Vulnerability Researcher", "Security Consultant"]
+   "IT Support (feeder)": [
+    "IT Specialist",
+    "IT Support Specialist",
+    "Desktop Support Technician",
+    "Help Desk Technician",
+    "Technical Support Specialist"
+   ],
+   "Networking (feeder)": [
+    "Network Engineer",
+    "Systems Administrator",
+    "Automation Engineer",
+    "Network Administrator",
+    "Linux System Administrator"
+   ],
+   "Security Intelligence (feeder)": [
+    "Intelligence Analyst",
+    "Security Analyst",
+    "Special Agent",
+    "IT Security Analyst",
+    "SOC Analyst"
+   ],
+   "Systems Engineering (feeder)": [
+    "Systems Engineer",
+    "Business Systems Analyst",
+    "Systems Analyst",
+    "Site Reliability Engineer",
+    "Cloud Engineer"
+   ],
+   "Cybersecurity Specialist (starting)": [
+    "Cybersecurity Specialist",
+    "Information Security Specialist",
+    "Cybersecurity Analyst",
+    "Cybersecurity Intern",
+    "Cybersecurity Associate"
+   ],
+   "Cyber Crime Analyst (starting)": [
+    "Cyber Threat Intelligence Analyst",
+    "Cyber Threat Analyst",
+    "Threat Intelligence Analyst",
+    "Director of Consulting Services",
+    "Digital Forensics Analyst"
+   ],
+   "Incident & Intrusion Analyst (starting)": [
+    "Cyber Threat Hunter",
+    "Incident Response Analyst",
+    "Incident Manager",
+    "Cybersecurity Incident Response Analyst",
+    "Major Incident Manager"
+   ],
+   "IT Auditor (starting)": [
+    "IT Auditor",
+    "Auditor",
+    "Travel Occupational Therapist",
+    "Audit Supervisor",
+    "Travel Speech Language Pathologist"
+   ],
+   "Cybersecurity Analyst (mid)": [
+    "Cybersecurity Analyst",
+    "Information Security Analyst",
+    "Information Systems Security Officer",
+    "Subject Matter Expert",
+    "IT Security Analyst"
+   ],
+   "Penetration & Vulnerability Tester (mid)": [
+    "Penetration Tester",
+    "Vulnerability Management Analyst",
+    "Vulnerability Analyst",
+    "Vulnerability Researcher",
+    "Security Consultant"
+   ]
   }
  },
  "cert_roles": {
-  "_what": "Roles each certification's own page names (CompTIA, read 2026-11-20). A cert on the resume (held or in progress) adds its roles.",
-  "A+": {"source": "https://www.comptia.org/certifications/a (DoD 8140 approved work roles; 'roles like IT support specialist and help desk technician')", "roles": ["Technical Support Specialist", "System Administrator", "Cyber Defense Infrastructure Support Specialist", "IT Support Specialist", "Help Desk Technician"]},
-  "Network+": {"source": "https://www.comptia.org/certifications/network (NICE and DoD 8140 work roles)", "roles": ["Technical Support Specialist", "Network Operations Specialist", "System Administrator"]},
-  "Security+": {"source": "https://www.comptia.org/certifications/security (job role cards)", "roles": ["Security Analyst", "Security Engineer", "Systems Administrator"]},
-  "CySA+": {"source": "https://www.comptia.org/certifications/cybersecurity-analyst (job role card)", "roles": ["Security Analyst"]}
+  "A+": {
+   "source": "https://www.comptia.org/certifications/a (DoD 8140 approved work roles; 'roles like IT support specialist and help desk technician')",
+   "roles": [
+    "Technical Support Specialist",
+    "System Administrator",
+    "Cyber Defense Infrastructure Support Specialist",
+    "IT Support Specialist",
+    "Help Desk Technician"
+   ]
+  },
+  "Network+": {
+   "source": "https://www.comptia.org/certifications/network (NICE and DoD 8140 work roles)",
+   "roles": [
+    "Technical Support Specialist",
+    "Network Operations Specialist",
+    "System Administrator"
+   ]
+  },
+  "Security+": {
+   "source": "https://www.comptia.org/certifications/security (job role cards)",
+   "roles": [
+    "Security Analyst",
+    "Security Engineer",
+    "Systems Administrator"
+   ]
+  },
+  "CySA+": {
+   "source": "https://www.comptia.org/certifications/cybersecurity-analyst (job role card)",
+   "roles": [
+    "Security Analyst"
+   ]
+  }
  },
  "degree_roles": {
-  "_what": "Roles the degree program's own page names. A matching degree on the resume (finished or in progress) adds them.",
-  "cybersecurity": {"match": "cyber ?security|information assurance|information security", "source": "CyberSeek Cybersecurity Career Pathway, https://www.cyberseek.org/pathway.html (Cybersecurity Analyst, Penetration & Vulnerability Tester, Cybersecurity Engineer, Cybersecurity Architect) and the NICE Framework (NIST SP 800-181, 2017) work role Vulnerability Assessment Analyst", "roles": ["Cybersecurity Analyst", "Cybersecurity Engineer", "Vulnerability Assessment Analyst", "Cybersecurity Architect", "Penetration Tester"]}
+  "cybersecurity": {
+   "match": "cyber ?security|information assurance|information security",
+   "source": "CyberSeek Cybersecurity Career Pathway, https://www.cyberseek.org/pathway.html (Cybersecurity Analyst, Penetration & Vulnerability Tester, Cybersecurity Engineer, Cybersecurity Architect) and the NICE Framework (NIST SP 800-181, 2017) work role Vulnerability Assessment Analyst",
+   "roles": [
+    "Cybersecurity Analyst",
+    "Cybersecurity Engineer",
+    "Vulnerability Assessment Analyst",
+    "Cybersecurity Architect",
+    "Penetration Tester"
+   ]
+  }
  }
 }
 '@
@@ -2506,12 +2381,8 @@ $Files['criteria.json'] = @'
  "model": {
   "chance": {
    "median_days_to_fill": 39,
-   "median_days_to_fill_kind": "S",
-   "median_days_to_fill_source": "SHRM 2026 Recruiting Executives Benchmarking data brief: 'Time-to-fill has decreased to a median of 39 calendar days for nonexecutive positions' (shrm.org/topics-tools/research/recruiting-benchmarking, read 2026-11-20)",
    "unknown_age_days": 14,
-   "unknown_age_kind": "A (posting date not given)",
    "halving_per_missing_item": 0.5,
-   "halving_kind": "A until calibrate.py has 20 outcomes per Fit group (no public source measures how often a missing requirement is waived)",
    "deal_breakers": [
     "active clearance",
     "bachelor's required with no 'or equivalent' / 'or N years' / students-accepted wording (until the resume's degree date)",
@@ -2521,18 +2392,13 @@ $Files['criteria.json'] = @'
     "federal: OPM grade rule unmet (GS-5+ needs a bachelor's or 3 yrs), grade above GS-9",
     "Recent Graduates hiring path before the degree is finished"
    ],
-   "deal_breakers_kind": "Y (the user 2026-11-20) applied to F (the posting's REQUIRED section). Required YEARS are never a deal-breaker (years curve).",
    "implied_experience": "no required years stated but the title says II / Tier 2 / Level 2 / Intermediate, or the posted pay is above the local MEDIAN (p50) for the job type (S: entry-level pay sits at the bottom of the local range) -> one missing item",
-   "opm_source": "OPM qualification standard, Administrative and Management positions (covers GS-2210 IT Management): GS-5 = 4-year course of study leading to a bachelor's or 3 years general experience; GS-7 = 1 year specialized at GS-5 or Superior Academic Achievement; GS-9 = master's or 1 year specialized at GS-7",
    "calibration_min_outcomes": 20,
    "unknown_requirements": "the posting text names no requirements at all (a short snippet) -> one missing item (A), Met says to open the link",
    "years_midpoint": 4.5,
-   "years_steepness": 0.75,
-   "years_kind": "Y (the user 2026-11-20: '3+ years is not a deal-breaker, the knowledge matters; the length should matter once I get into the 5-6 range'): gap 1 -> x0.99, 2 -> 0.97, 3 -> 0.88, 4 -> 0.66, 5 -> 0.34, 6 -> 0.12, 7 -> 0.04; replaced by M once calibrate.py has outcomes"
+   "years_steepness": 0.75
   },
   "pay": {
-   "source": "BLS Occupational Employment and Wage Statistics (OEWS) May 2025, national (all of the US), series OEUN0000000000000<code><01|11-15>, pulled from api.bls.gov 2026-12-29",
-   "kind": "S",
    "occupations": {
     "151212": {
      "name": "Information Security Analysts",
@@ -2607,7 +2473,6 @@ $Files['criteria.json'] = @'
     "151299"
    ],
    "estimate_percentile": "p10",
-   "estimate_kind": "S (an entry-level posting with no pay shown is estimated at its job type's local 10th percentile)",
    "implied_experience_above": "p50"
   },
   "track_occupation": {
@@ -2625,11 +2490,8 @@ $Files['criteria.json'] = @'
   },
   "path": {
    "it_weight": 0.5,
-   "it_weight_kind": "Y (a skill in the major but not security counts half toward the security-engineer path)",
    "finance_bonus": 10,
-   "finance_bonus_kind": "Y (the user 2026-11-20: any employer counts; a financial employer is a small Path bonus, the user's long-term target is finance security)",
    "none_found": 50,
-   "none_found_kind": "A (no skill words found: neutral)",
    "security_terms": {
     "security": "\\bsecurity\\b",
     "cyber": "cyber",
@@ -2716,5 +2578,5 @@ try { Main }
 catch { if ("$_" -ne 'stop') { Write-Host "ERROR: $_" -ForegroundColor Red } }
 finally {
     foreach ($v in 'APIFY_TOKEN', 'USAJOBS_KEY', 'USAJOBS_EMAIL') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-    if ($Script:Work -and (Test-Path $Script:Work)) { Remove-Item -Recurse -Force $Script:Work -ErrorAction SilentlyContinue }   # the resume text never stays behind
+    if ($Script:Work -and (Test-Path $Script:Work)) { Remove-Item -Recurse -Force $Script:Work -ErrorAction SilentlyContinue }
 }
