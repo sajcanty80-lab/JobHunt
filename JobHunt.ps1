@@ -1,7 +1,7 @@
-﻿# JobHunt fe5e81d0914d. Copyright (c) 2026 sajcanty80. MIT License (see LICENSE).
+﻿# JobHunt 876c6a6a0e72. Copyright (c) 2026 sajcanty80. MIT License (see LICENSE).
 param([string]$Resume, [switch]$ResetKeys)
 $ErrorActionPreference = 'Stop'
-$Version = 'fe5e81d0914d'
+$Version = '876c6a6a0e72'
 $IsWin = ($env:OS -eq 'Windows_NT')
 $Base = $env:LOCALAPPDATA; if (-not $Base) { $Base = Join-Path $HOME '.local/share' }
 $App = Join-Path $Base 'JobHunt'; $Eng = Join-Path $App 'engine'; $Lib = Join-Path $App 'pylib'; $KeyFile = Join-Path $App 'keys.xml'
@@ -434,14 +434,14 @@ def overrides(s, base_include):
     pick = lambda opts: next((o for o in opts if o >= miles), opts[-1])
     custom = [t["title"] for t in s["titles"] if t.get("custom")]
     ov = {"origin": [s["lat"], s["lon"]], "geocode": True, "soft_limits": True, "commute_minutes": {}, "max_commute_minutes": max(cmax, 1),
-          "remote_ok": bool(s.get("remote_ok") or s.get("remote_only")), "remote_only": bool(s.get("remote_only")),
+          "remote_ok": bool(s.get("remote_ok") or s.get("remote_only")), "remote_only": bool(s.get("remote_only")), "home_state": s["state"].lower(),
           "preferences": {"max_commute_minutes": max(cmax, 1), "min_commute_minutes": s.get("commute_min") or None, "pay_min": s.get("pay_min"),
                           "pay_max": s.get("pay_max"), "max_posting_age_days": int(s["max_age_days"]), "require_requirements_section": True},
           "model": {"commute": {"max_minutes": max(cmax, 1)}},
           "layer1": {"areas": [town], "allowed_states": STATES},
-          "layer4": {"sites": SITES, "linkedin": {"distance": pick([10, 25, 50, 100])},
-                     "dice": {"center": town, "radius_miles": miles, "per_query": 5, "per_query_remote": 3},
-                     "glassdoor": {"center": town, "radius": pick([5, 10, 15, 25, 50, 100])}},
+          "layer4": {"sites": SITES, "linkedin": {"distance": pick([10, 25, 50, 100]), "limit": 40, "limit_remote": 40},
+                     "dice": {"center": town, "radius_miles": miles, "per_query": 10, "per_query_remote": 6},
+                     "glassdoor": {"center": town, "radius": pick([5, 10, 15, 25, 50, 100]), "limit": 40, "limit_remote": 20}},
           "layer2": {"queries": ([] if s.get("remote_only") else [{"LocationName": f"{s['city']}, {full}", "Radius": miles, "JobCategoryCode": "2210"}])
                                 + ([{"JobCategoryCode": "2210", "RemoteIndicator": "True"}] if s.get("remote_ok") or s.get("remote_only") else [])}}
     if custom: ov["include"] = base_include + [re.escape(t.lower()).replace("\\ ", " ") for t in custom]
@@ -454,7 +454,12 @@ def _STATE_NAMES():
              "south~dakota tennessee texas utah vermont virginia washington west~virginia wisconsin wyoming district~of~columbia").split()
     return {n.replace("~", " "): a for n, a in zip(names, STATES)}
 
-def search_names(s, all_titles, titles_mod, title_ok):
+def onet_names(scan, model):
+    src = json.loads((HERE / "title_sources.json").read_text(encoding="utf-8")).get("onet_titles", {})
+    occ = lambda x: model.M["track_occupation"].get(scan.track(x)[0], model.M["track_occupation"]["Other"])
+    return lambda t: [n for n in (src.get(occ(t)) or {}).get("search", []) if occ(n) == occ(t)]
+
+def search_names(s, all_titles, titles_mod, title_ok, others=None):
     fam = {}
     for t in all_titles: fam.setdefault(t["keyword"], []).append(t["title"])
     names, seen = [], set()
@@ -466,18 +471,64 @@ def search_names(s, all_titles, titles_mod, title_ok):
     for t in s["titles"]:
         for x in t.get("similar") or []: add(x, f"other name for {t['title']} (Claude)")
         for x in fam.get(titles_mod.keyword(t["title"]), []): add(x, f"other name for {t['title']} (same job family)")
+        for x in (others(t["title"]) if others else []): add(x, f"other name for {t['title']} (O*NET reported titles)")
     return names, n_chosen
 
 def setup_run(work):
     s = json.loads(Path(work, "settings.json").read_text(encoding="utf-8"))
     base = json.loads((HERE / "criteria.json").read_text(encoding="utf-8"))["include"]
-    out(work, "overrides.json", overrides(s, base))
+    ov = overrides(s, base)
+    codes = list(json.loads((HERE / "criteria.json").read_text(encoding="utf-8"))["model"]["pay"]["occupations"])
+    rows, label = state_pay(s["state"], codes, Path(work).parent / "bls_state_pay.json")
+    if rows: ov["model"]["pay"] = {"occupations": rows, "source": label}
+    s["pay_source"] = label if rows else "BLS OEWS national pay (your state's figures could not be read this run)"
+    out(work, "overrides.json", ov)
     scan, model, titles, layer4, layer2 = engine(work)
     allt = json.loads(Path(work, "titles_all.json").read_text(encoding="utf-8"))["titles"]
-    names, n_chosen = search_names(s, allt, titles, scan.title_ok)
+    names, n_chosen = search_names(s, allt, titles, scan.title_ok, onet_names(scan, model))
     packed = titles.pack(names)
     out(work, "titles.json", packed); scan.TITLES = layer4.T = packed
     return s, scan, layer4, layer2, names, n_chosen
+
+FIPS = dict(zip("al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut "
+                "vt va wa wv wi wy pr".split(), "01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 "
+                "39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56 72".split()))
+BLS_DT = {"employment": "01", "p10": "11", "p25": "12", "p50": "13", "p75": "14", "p90": "15"}
+
+def state_pay(state, codes, cache, fetch=None):
+    fips = FIPS.get((state or "").lower())
+    if not fips: return {}, ""
+    try: cached = json.loads(Path(cache).read_text(encoding="utf-8")).get(state.lower())
+    except Exception: cached = None
+    if cached and (dt.date.today() - dt.date.fromisoformat(cached["read"])).days <= 30: return cached["rows"], cached["label"]
+    sid = {f"OEUS{fips}00000000000{c}{d}": (c, k) for c in codes for k, d in BLS_DT.items()}
+    def post(ids):
+        import urllib.request
+        y = dt.date.today().year
+        req = urllib.request.Request("https://api.bls.gov/publicAPI/v1/timeseries/data/", headers={"Content-Type": "application/json", "User-Agent": "JobHunt"},
+                                     data=json.dumps({"seriesid": ids, "startyear": str(y - 2), "endyear": str(y)}).encode())
+        return json.load(urllib.request.urlopen(req, timeout=20))
+    fetch = fetch or post; got, years = {}, set()
+    try:
+        ids = list(sid)
+        for i in range(0, len(ids), 25):
+            r = fetch(ids[i:i + 25])
+            if r.get("status") != "REQUEST_SUCCEEDED": return {}, ""
+            for se in r["Results"]["series"]:
+                d = max(se.get("data") or [{}], key=lambda x: x.get("year", ""))
+                try: v = float(d["value"])
+                except (KeyError, ValueError): continue
+                c, k = sid[se["seriesID"]]; got.setdefault(c, {})[k] = round(v); years.add(d["year"])
+    except Exception: return {}, ""
+    rows = {c: v for c, v in got.items() if len(v) == len(BLS_DT)}
+    if not rows: return {}, ""
+    full = {v: k.title() for k, v in _STATE_NAMES().items()}.get(state.lower(), state.upper())
+    label = f"BLS OEWS May {max(years)}, {full} (api.bls.gov, read {dt.date.today()})" + (f"; {len(codes) - len(rows)} job type(s) on US figures" if len(rows) < len(codes) else "")
+    try:
+        allc = json.loads(Path(cache).read_text(encoding="utf-8")) if Path(cache).exists() else {}
+        allc[state.lower()] = {"read": dt.date.today().isoformat(), "rows": rows, "label": label}; Path(cache).write_text(json.dumps(allc), encoding="utf-8")
+    except Exception: pass
+    return rows, label
 
 def estimate(work):
     s, scan, layer4, layer2, names, n_chosen = setup_run(work)
@@ -509,16 +560,19 @@ def write_md(path, s, jobs, raw, why, n_names, n_chosen, used_note):
          f"**Titles searched:** {n_chosen} you chose + {n_names - n_chosen} other names for the same jobs", "",
          f"**{len(shown)} jobs** have Chance above {mc} and Score above {ms} (from {len(jobs)} that passed the rules, out of {raw} search results). "
          "Best first. Every number is fixed math; no AI scored anything.", "",
-         "| # | Job title | Chance | Score | Commute | Pay | Posted | Required met | Path | Link |", "|---|---|---|---|---|---|---|---|---|---|"]
+         "| # | Job title | Chance | Score | Commute | Pay | Posted | Required (from the posting) | Path | Link |", "|---|---|---|---|---|---|---|---|---|---|"]
     for i, j in enumerate(shown, 1):
         soft = " ".join(j.get("soft") or [])
         com = "remote (100)" if not j["commute"] else f"{j['commute']} min, {j['onsite_days']} d/wk ({j['commute_score']}" + \
               (", over your max" if "over your maximum" in soft else "") + ")"
-        pay = j["pay_text"].replace(" (est. BLS)", " est.") + f" ({j['pay_score']}" + (", under your min" if "pay under" in soft else "") + ")"
+        pay = re.sub(r" \(est\. BLS (p\d\d)\)", lambda m: " est. " + {"p10": "10th", "p25": "25th", "p50": "median", "p75": "75th"}[m.group(1)], j["pay_text"]) + f" ({j['pay_score']}" + (", under your min" if "pay under" in soft else "") + ")"
         age = f"{(dt.date.today() - j['posted']).days} d ago" if isinstance(j.get("posted"), dt.date) else "date unknown"
-        req = re.match(r"Required (\d+/\d+)", j.get("met") or "")
+        items = j.get("req_items") or []
+        short = lambda l: re.sub(r"\s*\(you have [^)]*\)|:\s*x\d\.\d+", "", l)
+        req = (f"{sum(1 for _, k in items if k)}/{len(items)}: " + "; ".join(short(l) + (" ✓" if k else " ✗" if k is False else " (soon)") for l, k in items)) \
+            if items else "; ".join(f'"{l}"' for l in (j.get("req_lines") or [])[:2]) or ("federal grade rules (open the listing)" if j.get("gs_low") is not None else "none listed")
         L.append(f"| {i} | {cell(j['title'])} - {cell(j['company'])} - {cell(j['location'])} | {j['chance']} | {j['score']} | {cell(com)} | "
-                 f"{cell(pay)} | {age} | {req.group(1) if req else 'none listed'} | {j['path']} | [Open listing]({url(j['link'])}) |")
+                 f"{cell(pay)} | {age} | {cell(req)} | {j['path']} | [Open listing]({url(j['link'])}) |")
     if not shown: L.append("| | No job cleared both bars this time. | | | | | | | | |")
     below = len(jobs) - len(shown); zero = sum(1 for j in jobs if j["chance"] == 0)
     L += ["", "**How to read it**",
@@ -527,11 +581,13 @@ def write_md(path, s, jobs, raw, why, n_names, n_chosen, used_note):
           "- **Score** (1-100) = 0.5 x Chance + 0.2 x Pay + 0.15 x Path + 0.15 x Commute. Higher pay and a shorter commute score higher. A job farther than "
           "your commute max or paying under your pay min is not removed: that part just scores lower.",
           "- **Commute** = estimated drive minutes (map distance x 1.3 for roads at 55 mph + 5 min) and days on site; (score). **Pay** = posted pay, "
-          "or ~ the BLS 10th-percentile estimate for that job type; (score = share of IT jobs that pay less). **Path** = how much the job builds "
-          "security skills (0-100).", "",
+          "or ~ an estimate from BLS pay for that job type at the level the title states (Tier I / junior = 10th percentile, no level = 25th, "
+          "level II = median, senior = 75th); (score = share of IT jobs that pay less). **Path** = how much the job builds "
+          "security skills (0-100). **Required** = what the posting lists as required: ✓ your resume shows it, ✗ it does not, (soon) = a cert "
+          "you are working on; a quote = a required skill line the score does not count. A posting that lists no requirements is left out.", "",
           f"**Left out:** {below} jobs scored at or below the bars ({zero} of them need something your resume doesn't show). "
-          + "Before scoring: " + ", ".join(f"{PLAIN.get(k, k)} {v}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])[:8]) + ".",
-          "", f"*{used_note}*"]
+          + "Before scoring: " + ", ".join(f"{PLAIN.get(k, k.replace('your limits: ', ''))} {v}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])[:8]) + ".",
+          "", f"*Pay figures: {s.get('pay_source', 'BLS OEWS national pay')}. {used_note}*"]
     Path(path).write_text("\n".join(L) + "\n", encoding="utf-8")
     return shown
 
@@ -597,18 +653,33 @@ def selftest():
     allt = [{"title": "Help Desk Technician", "keyword": "help desk"}, {"title": "Desktop Support Technician", "keyword": "help desk"},
             {"title": "SOC Analyst", "keyword": "SOC"}]
     names, n = search_names({"titles": [{"title": "Help Desk Technician", "similar": ["Service Desk Analyst"]}]}, allt, tm, lambda t: True)
+    on, _ = search_names({"titles": [{"title": "Help Desk Technician"}]}, [], tm, lambda t: "manager" not in t.lower(),
+                         lambda t: ["Help Desk Analyst", "IT Support Specialist", "Network Manager"])
+    res.append(ok([x["title"] for x in on] == ["Help Desk Technician", "Help Desk Analyst", "IT Support Specialist"] and "O*NET" in on[1]["sources"][0],
+                  "O*NET other names are searched too, and the title rule still drops a manager name"))
+    import scan as _sc, model as _md
+    oh = onet_names(_sc, _md)
+    res.append(ok("Desktop Support Technician" in oh("Help Desk Technician") and "Systems Analyst" not in oh("Security Analyst"),
+                  "O*NET names: only those the engine puts in the same occupation (no Systems Analyst for Security Analyst)"))
+    fake = lambda ids: {"status": "REQUEST_SUCCEEDED", "Results": {"series": [{"seriesID": i, "data": [{"year": "2025", "value": "-" if i.startswith("OEUS24") and "151212" in i and i.endswith("15") else str(1000 + n)}]} for n, i in enumerate(ids)]}}
+    calls = []
+    rows, lab = state_pay("MD", ["151232", "151212"], Path(tempfile.mkdtemp()) / "c.json", lambda ids: calls.append(len(ids)) or fake(ids))
+    res.append(ok(list(rows) == ["151232"] and rows["151232"]["p25"] == 1002 and "Maryland" in lab and "1 job type(s) on US figures" in lab and calls == [12],
+                  "state pay: BLS rows for your state; a job type with a missing number stays on US pay"))
+    res.append(ok(state_pay("MD", ["151232"], Path(tempfile.mkdtemp()) / "c.json", lambda ids: (_ for _ in ()).throw(OSError("offline"))) == ({}, ""),
+                  "state pay: BLS unreachable -> US pay, the run goes on"))
     res.append(ok(n == 1 and [x["title"] for x in names] == ["Help Desk Technician", "Service Desk Analyst", "Desktop Support Technician"],
                   "one chosen title also searches its other names (Claude's + same job family)"))
     today = dt.date.today()
     mk = lambda t, ch, sc: dict(title=t, company="Acme", location="Springfield, IL", chance=ch, score=sc, commute=20, onsite_days=5, commute_score=78,
-                                pay_text="$70,000", pay_score=30, posted=today - dt.timedelta(days=10), met="Required 2/3 met", path=80, link="https://x.example/a b", soft=[])
+                                pay_text="$70,000", pay_score=30, posted=today - dt.timedelta(days=10), met="Required 2/3 met", req_items=[("Security+", True), ("A+", True), ("bachelor's degree", False)], path=80, link="https://x.example/a b", soft=[])
     tmp = Path(tempfile.mkdtemp()); md = tmp / "t.md"
     shown = write_md(md, dict(s, resume_name="r.pdf", commute_label="5m - 1H", pay_label="Any pay", age_label="4 months"),
                      [mk("A", 83, 71.2), mk("B", 60, 70), mk("C", 90, 50),
-                      dict(mk("D", 61, 50.1), soft=["commute over your maximum", "pay under your minimum: Pay x0.85"], pay_text="~$42,560 (est. BLS)", pay_score=3)], 40, {"title": 30}, 3, 1, "Apify: $1.00 of $4.50")
+                      dict(mk("D", 61, 50.1), soft=["commute over your maximum", "pay under your minimum: Pay x0.85"], pay_text="~$42,560 (est. BLS p10)", pay_score=3)], 40, {"title": 30}, 3, 1, "Apify: $1.00 of $4.50")
     txt = md.read_text(encoding="utf-8")
-    res.append(ok([j["title"] for j in shown] == ["A", "D"] and "| 1 | A - Acme - Springfield, IL | 83 | 71.2 | 20 min, 5 d/wk (78) | $70,000 (30) | 10 d ago | 2/3 | 80 | [Open listing](https://x.example/a%20b) |" in txt
-                  and "| 2 | D - Acme - Springfield, IL | 61 | 50.1 | 20 min, 5 d/wk (78, over your max) | ~$42,560 est. (3, under your min) |" in txt,
+    res.append(ok([j["title"] for j in shown] == ["A", "D"] and "| 1 | A - Acme - Springfield, IL | 83 | 71.2 | 20 min, 5 d/wk (78) | $70,000 (30) | 10 d ago | 2/3: Security+ ✓; A+ ✓; bachelor's degree ✗ | 80 | [Open listing](https://x.example/a%20b) |" in txt
+                  and "| 2 | D - Acme - Springfield, IL | 61 | 50.1 | 20 min, 5 d/wk (78, over your max) | ~$42,560 est. 10th (3, under your min) |" in txt,
                   "the list shows only Chance > 60 and Score > 50, with every metric's data per job"))
     print("ALL PASS" if all(res) else "SELFTEST FAILED"); return 0 if all(res) else 1
 
@@ -679,6 +750,20 @@ STATE_ABBR = dict(zip(
     "al ak az ar ca co ct de fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx "
     "ut vt va wa wv wi wy dc".split()))
 STATE_ABBR = {k.replace("~", " "): v for k, v in STATE_ABBR.items()}
+_ST_FULL = re.compile(r"\b(" + "|".join(sorted(STATE_ABBR, key=len, reverse=True)) + r")\b", re.I)
+_ST_AB = re.compile(r"\b(" + "|".join(v.upper() for v in STATE_ABBR.values()) + r")\b")
+ST_LIMIT = re.compile(r"(?:must|should|need to|required to)\s+(?:be\s+)?(?:local\s+to|located\s+in|living\s+in|live\s+in|reside\s+in|residing\s+in|"
+                      r"based\s+in|a\s+resident\s+of)|\bonly\s+(?:local\s+to|residents?\s+of|(?:candidates|applicants)\s+(?:in|from|located\s+in|residing\s+in))|"
+                      r"\blocal\s+to\b|\bopen\s+(?:only\s+)?to\s+(?:candidates|residents|applicants)\s+(?:in|of|from|located\s+in|residing\s+in)", re.I)
+def _states_in(s): return {STATE_ABBR[m.lower()] for m in _ST_FULL.findall(s)} | {m.lower() for m in _ST_AB.findall(s)}
+def remote_states(text):
+    found = set()
+    for m in ST_LIMIT.finditer(text or ""): found |= _states_in(text[m.end():m.end() + 90])
+    for m in re.finditer(r"\bonly\b", text or "", re.I):
+        win = text[max(0, m.start() - 60):m.start()]
+        if re.search(_ST_AB.pattern + r"\W*$", win) or re.search(_ST_FULL.pattern + r"\W*$", win, re.I):
+            found |= _states_in(re.split(r"[-:(|]", win)[-1])
+    return found
 ORIGIN = tuple(C.get("origin") or (39.6068, -75.8333))
 _GEO = {}
 
@@ -784,7 +869,7 @@ CLR_LATER = re.compile(r"(able|ability|eligib\w*|willing(ness)?)\s+to\s+(obtain|
 def requirements(text):
     have, prog = set(P["certs_have"]), set(P["certs_in_progress"])
     degree_done = TODAY >= dt.date.fromisoformat(P["degree_done_date"])
-    out = dict(met=[], missing=[], after=[], deal=[], units=0, pref_met=[], pref_miss=[], years_req=[], years_pref=[], alt_years=[],
+    out = dict(met=[], missing=[], after=[], deal=[], units=0, pref_met=[], pref_miss=[], years_req=[], years_pref=[], alt_years=[], req_lines=[],
                seen=False, quotes={}, year_quotes={}, clearance=None); done = set()
     piece_now = [""]
     def add(key, kind, label, tag=None, units=0):
@@ -825,6 +910,8 @@ def requirements(text):
             if bach: pref("p:degree", degree_done, "bachelor's degree")
             continue
         if m != "req": continue
+        if not (HEAD_REQ.search(piece) and len(piece.strip()) < 40) and len(out["req_lines"]) < 8:
+            out["req_lines"].append(re.sub(r"\s+", " ", piece).strip()[:140])
         if bach:
             if degree_done: add("degree", "met", "bachelor's degree")
             elif STUDENT_OK.search(piece): add("degree", "met", "degree in progress accepted")
@@ -917,7 +1004,7 @@ def score(job):
     age = (TODAY - job["posted"]).days if job.get("posted") else None
     ch = model.chance_with_years(age, rq["units"], bool(rq["deal"]), gap)
     pay = job.get("pay"); job["pay_est"] = not pay
-    if not pay: pay = model.pay_estimate(tname)
+    if not pay: pay, _lv, job["pay_pct"] = model.pay_estimate(tname, t)
     ps = model.pay_score(pay)
     financial = bool(job.get("financial") or FIN_NAMES.search(job.get("company", "")) or FIN_TEXT.search(text[:2000]))
     path, s, i, o = model.path_score(t + "\n" + text, financial)
@@ -937,10 +1024,21 @@ def score(job):
         ex.append(f"posted {age} days ago (limit {pf['max_posting_age_days']})")
     if pf.get("require_requirements_section") and not rq.get("seen"): ex.append("no identifiable qualifications / requirements section")
     if pf.get("pay_min") is not None and pay < pf["pay_min"]: ex.append(f"pay {'~' if job['pay_est'] else ''}${pay:,.0f} under the ${pf['pay_min']:,} floor")
+    synth = ("requirements not in the posting text", "experience implied")
+    real = [l for l, _ in rq["met"] + rq["missing"] + rq["after"] + rq["deal"] if not l.startswith(synth)]
+    if pf.get("require_requirements_section") and rq.get("seen") and not (real or rq["req_lines"]) and job.get("gs_low") is None:
+        ex.append("no requirements listed in the posting")
+    home = (C.get("home_state") or "").lower()
+    if home and job.get("commute") == 0:
+        rs = remote_states(" ".join(str(job.get(k) or "") for k in ("title", "location")) + "\n" + (text or ""))
+        if rs and home not in rs: ex.append("remote, but only for workers in other states")
     job["excluded"] = "; ".join(ex) or None
     qt = lambda l: (f' ["{rq["quotes"][l]}"]' if rq["quotes"].get(l) else "")
     n_req = len(rq["met"]) + len(rq["missing"]) + len(rq["after"]) + len(rq["deal"])
-    met = (f"Required {len(rq['met'])}/{n_req} met" + (f" ({'; '.join(l for l, _ in rq['met'])})" if rq["met"] else "")) if n_req else "No required items found"
+    met = (f"Required {len(rq['met'])}/{n_req} met" + (f" ({'; '.join(l for l, _ in rq['met'])})" if rq["met"] else "")) if n_req else \
+          ("Required (not scored): " + "; ".join(f'"{l}"' for l in rq["req_lines"][:3]) if rq["req_lines"] else "No required items found")
+    job["req_items"] = [(l, True) for l, _ in rq["met"]] + [(l, False) for l, _ in rq["missing"] + rq["deal"]] + [(l, None) for l, _ in rq["after"]]
+    job["req_lines"] = rq["req_lines"]
     if rq["missing"]: met += " · missing: " + "; ".join(l + qt(l) for l, _ in rq["missing"])
     if rq["after"]: met += " · after: " + ", ".join(after)
     if rq["deal"]: met += " · deal-breaker: " + "; ".join(l + qt(l) for l, _ in rq["deal"])
@@ -958,7 +1056,7 @@ def score(job):
     job.update(track=tname, fit=fit, met=met, ready=tags, chance=ch, pay_score=ps, path=path, commute_score=cs, score=total,
                why=", ".join(why), financial=financial, onsite_days=days, years_gap=gap,
                odds=(f"{odds}% interview (measured)" if odds is not None else "not measured yet"),
-               pay_text=(f"${pay:,.0f}" if not job["pay_est"] else f"~${pay:,.0f} (est. BLS)"))
+               pay_text=(f"${pay:,.0f}" if not job["pay_est"] else f"~${pay:,.0f} (est. BLS {job['pay_pct']})"))
     return job
 
 CALIB = json.load(open(RUN / "calib.json")) if (RUN / "calib.json").exists() else {}
@@ -1111,7 +1209,14 @@ def pay_score(pay):
     return round(100 * sum(occ[c]["employment"] * occ_cdf(pay, occ[c]) for c in mix) / tot)
 
 def occupation(track_name): return M["pay"]["occupations"][M["track_occupation"].get(track_name, M["track_occupation"]["Other"])]
-def pay_estimate(track_name): return occupation(track_name)[M["pay"]["estimate_percentile"]]
+LEVELS = (("senior", re.compile(r"\b(?:senior|sr\.?|lead|principal)\b|\b(?:tier|level)[ -]?(?:3|iii|three)\b|\biii\b", re.I)),
+          ("level2", re.compile(r"\b(?:tier|level)[ -]?(?:2|ii|two)\b|\bii\b|\bintermediate\b", re.I)),
+          ("entry", re.compile(r"\b(?:tier|level)[ -]?(?:1|i|one)\b|\b(?:junior|jr\.?|entry[- ]level|apprentice|trainee)\b|"
+                               r"\b(?:technician|analyst|specialist|administrator|engineer|tech|support) (?:i|1)\b", re.I)))
+def job_level(title): return next((k for k, r in LEVELS if r.search(title or "")), "unstated")
+def pay_estimate(track_name, title=""):
+    lv = job_level(title); pct = M["pay"]["estimate_by_level"][lv]
+    return occupation(track_name)[pct], lv, pct
 def pay_implies_experience(pay, track_name): return pay is not None and pay > occupation(track_name)[M["pay"]["implied_experience_above"]]
 
 def years_factor(gap):
@@ -1255,7 +1360,7 @@ def api(method, path, body=None, timeout=90):
     except urllib.error.HTTPError as e:
         try: msg = str((json.loads(e.read().decode() or "{}").get("error") or {}).get("message", ""))
         except (ValueError, AttributeError): msg = ""
-        if e.code in (401, 403): raise Stop(f"Apify refused the key (HTTP {e.code}): check the api.apify.com network secret")
+        if e.code in (401, 403): raise Stop(f"Apify refused the key (HTTP {e.code}): check the Apify key")
         if e.code == 402 and re.search(r"concurren|memory|at the same time|running", msg, re.I): raise Busy(msg[:160])
         if e.code == 402: raise Stop(f"Apify credit used up for this month (HTTP 402: {msg[:120]}): the next cycle starts it again")
         raise Stop(f"Apify HTTP {e.code} on {path.split('?')[0]}")
@@ -1890,11 +1995,94 @@ $Files['title_sources.json'] = @'
     "Penetration Tester"
    ]
   }
+ },
+ "onet_titles": {
+  "151232": {
+   "occupation": "15-1232.00 Computer User Support Specialists",
+   "source": "https://www.onetonline.org/link/summary/15-1232.00",
+   "page": "Computer Support Specialist; Computer Tech (Computer Technician); Desktop Support Technician (Desktop Support Tech); Help Desk Analyst; Help Desk Tech (Help Desk Technician); IS Tech (Information Systems Technician); IT Specialist (Information Technology Specialist); IT Support Specialist (Information Technology Support Specialist); IT Tech (Information Technology Technician); Technical Support Specialist",
+   "search": [
+    "Computer Support Specialist",
+    "Computer Technician",
+    "Desktop Support Technician",
+    "Help Desk Analyst",
+    "Help Desk Technician",
+    "Information Systems Technician",
+    "IT Specialist",
+    "IT Support Specialist",
+    "IT Technician",
+    "Technical Support Specialist"
+   ]
+  },
+  "151231": {
+   "occupation": "15-1231.00 Computer Network Support Specialists",
+   "source": "https://www.onetonline.org/link/summary/15-1231.00",
+   "page": "Computer Network Specialist; IT Consultant (Information Technology Consultant); Network Specialist; Network Support Specialist; Network Technical Analyst; Network Technician; Personal Computer Network Analyst; Systems Specialist",
+   "search": [
+    "Computer Network Specialist",
+    "IT Consultant",
+    "Network Specialist",
+    "Network Support Specialist",
+    "Network Technical Analyst",
+    "Network Technician",
+    "Personal Computer Network Analyst",
+    "Systems Specialist"
+   ]
+  },
+  "151212": {
+   "occupation": "15-1212.00 Information Security Analysts",
+   "source": "https://www.onetonline.org/link/summary/15-1212.00",
+   "page": "Information Security Officer; Information Security Specialist; Information Systems Security Analyst; Information Systems Security Officer (ISSO); Information Technology Security Analyst (IT Security Analyst); Network Security Analyst; Security Analyst; Systems Analyst",
+   "search": [
+    "Information Security Officer",
+    "Information Security Specialist",
+    "Information Systems Security Analyst",
+    "Information Systems Security Officer",
+    "IT Security Analyst",
+    "Network Security Analyst",
+    "Security Analyst",
+    "Systems Analyst"
+   ]
+  },
+  "151244": {
+   "occupation": "15-1244.00 Network and Computer Systems Administrators",
+   "source": "https://www.onetonline.org/link/summary/15-1244.00",
+   "page": "LAN Administrator (Local Area Network Administrator); LAN Specialist (Local Area Network Specialist); Network Administrator (Network Admin); Network Analyst; Network Coordinator; Network Engineer; Network Manager; Network Specialist; Systems Engineer",
+   "search": [
+    "LAN Administrator",
+    "LAN Specialist",
+    "Network Administrator",
+    "Network Analyst",
+    "Network Coordinator",
+    "Network Engineer",
+    "Network Manager",
+    "Network Specialist",
+    "Systems Engineer"
+   ]
+  },
+  "151211": {
+   "occupation": "15-1211.00 Computer Systems Analysts",
+   "source": "https://www.onetonline.org/link/summary/15-1211.00",
+   "page": "Applications Analyst; Business Systems Analyst; Computer Analyst; Computer Systems Analyst; Computer Systems Consultant; Information Systems Analyst (ISA); IT Analyst (Information Technology Analyst); IT Systems Analyst (Information Technology Systems Analyst); Programmer Analyst; Systems Analyst",
+   "search": [
+    "Applications Analyst",
+    "Business Systems Analyst",
+    "Computer Analyst",
+    "Computer Systems Analyst",
+    "Computer Systems Consultant",
+    "Information Systems Analyst",
+    "IT Analyst",
+    "IT Systems Analyst",
+    "Programmer Analyst",
+    "Systems Analyst"
+   ]
+  }
  }
 }
 '@
 $Files['criteria.json'] = @'
 {
+ "home_state": "",
  "preferences": {
   "max_commute_minutes": 90,
   "pay_min": null,
@@ -2472,7 +2660,12 @@ $Files['criteria.json'] = @'
     "151211",
     "151299"
    ],
-   "estimate_percentile": "p10",
+   "estimate_by_level": {
+    "entry": "p10",
+    "unstated": "p25",
+    "level2": "p50",
+    "senior": "p75"
+   },
    "implied_experience_above": "p50"
   },
   "track_occupation": {
