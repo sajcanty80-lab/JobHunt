@@ -1,0 +1,31 @@
+# Keys and secrets: JobHunt keeps keys in %LOCALAPPDATA%\JobHunt\keys.xml, never here
+keys.xml
+*.clixml
+.env
+.env.*
+*.pem
+*.key
+
+# Your resume and your results stay on your PC
+*.pdf
+*.docx
+*.doc
+*.rtf
+resume*.txt
+Job Hunt/
+Job Hunt *.md
+
+# Python / run files
+__pycache__/
+*.pyc
+pylib/
+engine/
+runs/
+
+# OS clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Claude Code settings for this folder stay local
+.claude/
